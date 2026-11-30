@@ -5,6 +5,7 @@ import {
   defaultBillingPlan, BILLING_TRIGGERS, DEFAULT_LEAD_DAYS, dayOf,
 } from "./workflow.js";
 import { LABOR_PHASES } from "./App.jsx";
+import { CatchUpList } from "./TodayView.jsx";
 
 /**
  * Workflow tab — the job's repeatable PM workflow (see workflow.js):
@@ -38,6 +39,7 @@ export default function WorkflowTab({ project, phases, jobRole, canSeeMoney, myN
   const kd = keyDates(project);
   const [open, setOpen] = useState(() => new Set([sum.stage]));
   const [expanded, setExpanded] = useState(null);
+  const [catchUp, setCatchUp] = useState(false);
   const stamp = () => ({ by: myName || "", at: new Date().toISOString() });
   const today = dayOf(new Date());
 
@@ -66,6 +68,20 @@ export default function WorkflowTab({ project, phases, jobRole, canSeeMoney, myN
               <AlertTriangle size={14} /> {f.label}
             </div>
           ))}
+        </div>
+      )}
+
+      {canEdit && (
+        <div style={{ marginBottom: 10 }}>
+          <button onClick={() => setCatchUp(!catchUp)} style={btn(C.blue)}>{catchUp ? "Close catch-up" : "Catch up this job"}</button>
+          {catchUp && (
+            <Section title="Catch up" note="Tick everything that's already happened and set the real date for each.">
+              <CatchUpList project={project} states={ms} onSave={picked => {
+                Object.entries(picked).forEach(([id, date]) => { const m = ms.find(x => x.id === id); onSet(`workflow/milestones/${id}`, { ...(m && m.rec ? m.rec : {}), done: true, date, ...stamp() }); });
+                setCatchUp(false);
+              }} />
+            </Section>
+          )}
         </div>
       )}
 

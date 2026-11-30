@@ -8,6 +8,7 @@ import { isNewTask, newTaskCount } from "./myTasks.js";
 import { WRITE_IN_ID, WRITE_IN_KINDS, buildWriteInLog } from "./writeIns.js";
 import { crewLabel, guestFields, pastHelpers, resolveTypedMember } from "./guestCrew.js";
 import ChecklistTab from "./ChecklistTab.jsx";
+import { milestoneStates } from "./workflow.js";
 import { checklistState, checklistProgress, isMine } from "./checklist.js";
 
 /**
@@ -53,7 +54,7 @@ const THEME_KEY = "fwt-fieldmode-theme";
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const isoFor = (offset) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
-export default function FieldMode({ projects, teamRoster, schedule, myName, myLogs, onSubmit, onOpenFullApp, onUpdateProject, isAdmin, perms, linkedTasks = [], tasksSeenAt = "", onToggleTask, onTasksSeen, onClearTask, onChecklistSet }) {
+export default function FieldMode({ projects, teamRoster, schedule, myName, myLogs, onSubmit, onOpenFullApp, onUpdateProject, isAdmin, perms, linkedTasks = [], tasksSeenAt = "", onToggleTask, onTasksSeen, onClearTask, onChecklistSet, onFieldMilestone }) {
   // Foremen run the job and need to see where the hours stand; techs don't.
   // Rides on the same foreman/tech switch as financials — change this one
   // line if apprentices should see the burn too.
@@ -758,6 +759,23 @@ export default function FieldMode({ projects, teamRoster, schedule, myName, myLo
                   </div>
                 );
               })}
+            </div>
+          );
+        })()}
+
+        {/* Job milestones the foreman reports (e.g. rough-in complete → progress invoice) */}
+        {onFieldMilestone && (perms?.jobRole === "foreman" || perms?.jobRole === "admin") && (() => {
+          const open = milestoneStates(detail, { phases: [], schedule }).filter(m => m.field && !m.done && !m.na);
+          if (!open.length) return null;
+          return (
+            <div style={{ ...card, padding: "13px 16px" }}>
+              <div style={{ ...eyebrow, marginBottom: 8 }}>Report to the office</div>
+              {open.map(m => (
+                <button key={m.id} onClick={() => { if (window.confirm(`Mark "${m.label}" on ${detail.name}?\n\nThe office uses this to send the next invoice.`)) onFieldMilestone(detail.id, m.id); }}
+                  style={{ width: "100%", padding: "14px 16px", borderRadius: 12, border: `2px solid ${T.green}`, background: "transparent", color: T.green, fontSize: 15, fontWeight: 800, cursor: "pointer", fontFamily: "inherit", marginBottom: 6 }}>
+                  ✓ {m.label}
+                </button>
+              ))}
             </div>
           );
         })()}

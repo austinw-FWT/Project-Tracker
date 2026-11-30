@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Gauge, Plus, X, Users, Settings, LayoutGrid, Search, ArrowLeft, Layers, CalendarDays, Wifi, WifiOff, RefreshCw, Zap, LogOut, Shield, UserCheck, UserX, User, Clock, ChevronDown, ChevronUp, Home, BookUser, ShieldCheck, Zap as ZapIcon, Copy, Menu } from "lucide-react";
+import { Gauge, Sun, Plus, X, Users, Settings, LayoutGrid, Search, ArrowLeft, Layers, CalendarDays, Wifi, WifiOff, RefreshCw, Zap, LogOut, Shield, UserCheck, UserX, User, Clock, ChevronDown, ChevronUp, Home, BookUser, ShieldCheck, Zap as ZapIcon, Copy, Menu } from "lucide-react";
 import { auth, googleProvider, signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithPopup, signInAnonymously, onAuthStateChanged, signOut, updateProfile } from "./firebase.js";
 import DailyTracker from "./DailyTracker.jsx";
 import MyDailyLog from "./MyDailyLog.jsx";
@@ -23,6 +23,9 @@ import { gateBlockers, GATE_LABELS } from "./workflow.js";
 import { writeInList } from "./writeIns.js";
 import DataSplitPanel from "./DataSplitPanel.jsx";
 import PMCenter from "./PMCenter.jsx";
+import TodayView from "./TodayView.jsx";
+import ReviewView from "./ReviewView.jsx";
+import { billingStatus } from "./workflow.js";
 import { planRoleSync } from "./dataSplit.js";
 import GuestAdmin from "./GuestAdmin.jsx";
 import { captureGuestFromUrl, clearPendingGuest, peekPendingGuest, pendingGuestIsQuick, clearPendingQuick, guestAuthStep, planGuestPublish, planGuestHoursPublish, stableStringify, prune } from "./guestAccess.js";
@@ -315,7 +318,7 @@ function PendingScreen({ user, error }) {
 function Tracker({ user, userRecord }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState("dashboard");
+  const [view, setView] = useState(() => (userRecord && userRecord.role === "admin" && typeof window !== "undefined" && window.innerWidth > 900 ? "today" : "dashboard"));
   const [mySpaceTab, setMySpaceTab] = useState("daily");
   // tasksSeenAt as it was when the board was opened — drives the NEW tags while you look
   const [taskSeenBaseline, setTaskSeenBaseline] = useState(null);
@@ -589,6 +592,52 @@ function Tracker({ user, userRecord }) {
     setSelectedProject(prev => prev?.id === pid ? { ...prev, ...stamped } : prev);
     persist(patchProject(pid, { [path]: value === undefined ? null : value, updatedAt: now }));
   }
+  /* ── Today / review actions ─────────────────────────────────── */
+  /** Mark workflow steps done with the date each really happened ({ mid: date }). */
+  function markMilestones(pid, picked) {
+    const p = latestData.current.projects.find(x => x.id === pid);
+    if (!p) return;
+    const at = new Date().toISOString();
+    Object.entries(picked || {}).forEach(([mid, date]) => {
+      const cur = (p.workflow && p.workflow.milestones && p.workflow.milestones[mid]) || {};
+      setProjectPath(pid, `workflow/milestones/${mid}`, { ...cur, done: true, date, by: myName || "", at });
+    });
+  }
+  /** Mark a billing-plan row invoiced and record the invoice on the Invoices tab. */
+  function invoiceBillingRow(pid, rowId, num) {
+    const p = latestData.current.projects.find(x => x.id === pid);
+    const row = p && p.billingPlan && p.billingPlan.items && p.billingPlan.items[rowId];
+    if (!row) return;
+    const date = new Date().toISOString().slice(0, 10);
+    const amt = (billingStatus(p, { phases: latestData.current.phases }).find(b => b.id === rowId) || {}).amount || 0;
+    setProjectPath(pid, `billingPlan/items/${rowId}`, { ...row, invoiceNumber: num, invoicedAt: date });
+    const fresh = latestData.current.projects.find(x => x.id === pid);
+    updateProject(pid, { invoices: [...(fresh.invoices || []), { id: genId(), invoiceNumber: num, amount: String(amt), date, description: row.label, status: "sent", createdAt: new Date().toISOString(), billingRow: rowId }] });
+  }
+  function markReviewed(pid, note) {
+    setProjectPath(pid, "workflow/lastReview", { at: new Date().toISOString(), by: myName || "", ...(note ? { note } : {}) });
+  }
+  function snoozeItem(key, until, reason, item) {
+    const cur = getMyPrivate().snoozes || {};
+    const today = new Date().toISOString().slice(0, 10);
+    // Drop expired snoozes while we're here
+    const kept = Object.fromEntries(Object.entries(cur).filter(([, z]) => z && z.until > today));
+    saveMyPrivate({ snoozes: { ...kept, [key]: { until, ...(reason ? { reason } : {}), title: item?.title || "", at: new Date().toISOString() } } });
+    if (reason && item && item.pid && item.kind === "milestone") {
+      const p = latestData.current.projects.find(x => x.id === item.pid);
+      const rec = (p && p.workflow && p.workflow.milestones && p.workflow.milestones[item.mid]) || {};
+      setProjectPath(item.pid, `workflow/milestones/${item.mid}`, { ...rec, note: rec.note ? `${rec.note} · ${reason}` : reason });
+    }
+  }
+  async function sendTestDigest() {
+    try {
+      const t = await getToken();
+      const r = await fetch("/api/daily-digest?test=1", { headers: { Authorization: `Bearer ${t}` } });
+      const j = await r.json().catch(() => ({}));
+      return j.message || (r.ok ? "Sent — check your inbox." : `Not working yet (${r.status}). See the setup steps.`);
+    } catch { return "Couldn't reach the email service — is the setup finished?"; }
+  }
+
   /** Schedule edits made from inside a project. `fn(currentSchedule)` returns
       { schedule, changedDates } (see projectSchedule.js); only those days are
       written, so two people scheduling different days can't clobber each other. */
@@ -904,6 +953,7 @@ function Tracker({ user, userRecord }) {
       onOpenFullApp={() => setFieldMode(false)}
       onUpdateProject={updateProject}
       onChecklistSet={setChecklist}
+      onFieldMilestone={(pid, mid) => markMilestones(pid, { [mid]: new Date().toISOString().slice(0, 10) })}
       perms={perms}
       isAdmin={isAdmin}
     />;
@@ -918,6 +968,7 @@ function Tracker({ user, userRecord }) {
   const sC = { connecting: { c: "#f59e0b", t: "Connecting...", s: true }, synced: { c: "#10b981", t: "Live", s: false }, saving: { c: "#69BE28", t: "Saving...", s: true }, reconnecting: { c: "#f59e0b", t: "Reconnecting...", s: true }, error: { c: "#ef4444", t: "Offline", s: false } }[syncStatus] || { c: "#10b981", t: "Live", s: false };
 
   const navItems = [
+    ...(isAdmin ? [{ id: "today", icon: Sun, label: "Today" }] : []),
     { id: "dashboard", icon: Home, label: "Dashboard" },
     ...(isAdmin ? [{ id: "pm", icon: Gauge, label: "PM Center" }] : []),
     { id: "board", icon: LayoutGrid, label: "Project Board" },
@@ -944,7 +995,7 @@ function Tracker({ user, userRecord }) {
   const currentPageTitle = selectedProject ? selectedProject.name
     : view === "myspace" ? (mySpaceTab === "briefing" ? "The Briefing" : mySpaceTab === "daily" ? "Daily Task Board" : mySpaceTab === "dailylog" ? "Daily Log" : mySpaceTab === "opportunities" ? "Opportunities" : mySpaceTab === "pricebook" ? "Price Book" : mySpaceTab === "import" ? "Import Projects" : "My Timesheets")
     : view === "team" ? "Team Roster" : view === "schedule" ? "Team Schedule" : view === "admin" ? "User Admin"
-    : view === "contacts" ? "Contacts" : view === "warranties" ? "Warranties" : view === "dashboard" ? "Dashboard" : view === "pm" ? "PM Command Center"
+    : view === "contacts" ? "Contacts" : view === "warranties" ? "Warranties" : view === "dashboard" ? "Dashboard" : view === "pm" ? "PM Command Center" : view === "today" ? "Today" : view === "review" ? "Weekly Review"
     : view === "board" ? "Project Board" : "Phase Settings";
 
   const SidebarContent = (
@@ -1086,7 +1137,7 @@ function Tracker({ user, userRecord }) {
 
           {selectedProject ? (
             <button onClick={() => setSelectedProject(null)} style={{ display: "flex", alignItems: "center", gap: 6, background: "none", border: "none", color: "#94a3b8", cursor: "pointer", fontSize: 13, fontFamily: "inherit" }}>
-              <ArrowLeft size={16} />{!isMobile && `Back to ${view === "warranties" ? "Warranties" : view === "dashboard" ? "Dashboard" : view === "pm" ? "PM Center" : "Board"}`}
+              <ArrowLeft size={16} />{!isMobile && `Back to ${view === "warranties" ? "Warranties" : view === "dashboard" ? "Dashboard" : view === "pm" ? "PM Center" : view === "today" ? "Today" : view === "review" ? "Review" : "Board"}`}
             </button>
           ) : null}
 
@@ -1097,6 +1148,17 @@ function Tracker({ user, userRecord }) {
               <button onClick={() => { setSelectedProject(null); setView("admin"); }} style={{ padding: "6px 12px", borderRadius: 8, border: "1px solid #f59e0b", background: "transparent", color: "#fcd34d", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>Open User Admin</button>
             </div>
           )}
+          {perms.seeFinancials && view !== "today" && (() => {
+            const today = new Date().toISOString().slice(0, 10);
+            let total = 0; const jobs = new Set();
+            (data.projects || []).filter(p => !p.movedToWarranty).forEach(p => billingStatus(p, { phases: data.phases, today }).forEach(b => { if (b.status === "ready" || b.status === "late") { total += b.amount; jobs.add(p.id); } }));
+            if (!total) return null;
+            return (
+              <button onClick={() => { setSelectedProject(null); setView(isAdmin ? "today" : "dashboard"); }} style={{ display: "flex", alignItems: "center", gap: 8, margin: isMobile ? "10px 12px 0" : "12px 24px 0", padding: "8px 14px", borderRadius: 10, background: "#f59e0b14", border: "1px solid #f59e0b55", color: "#fcd34d", fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", width: isMobile ? "calc(100% - 24px)" : "calc(100% - 48px)", textAlign: "left" }}>
+                $ {Math.round(total).toLocaleString()} ready to invoice across {jobs.size} job{jobs.size > 1 ? "s" : ""}{isAdmin ? " — open Today ›" : ""}
+              </button>
+            );
+          })()}
           {!selectedProject && view === "board" && !isMobile ? (
             <>
               <div style={{ position: "relative", flex: 1, maxWidth: 320 }}>
@@ -1129,6 +1191,17 @@ function Tracker({ user, userRecord }) {
             <KanbanBoard projects={filteredProjects} phases={data.phases} onSelectProject={p => { setSelectedProject(p); setDetailTab("overview"); }} onDragStart={setDragItem} onDrop={handleDrop} dragItem={dragItem} isMobile={isMobile} />
           ) : view === "contacts" ? (
             <Contacts contacts={data.contacts || []} projects={data.projects} onSave={c => saveSection("contacts", c, { ...latestData.current, contacts: c })} />
+          ) : view === "today" && isAdmin ? (
+            <TodayView projects={data.projects} phases={data.phases} schedule={data.schedule || {}} myName={myName} myEmail={user.email} canSeeMoney={perms.seeFinancials} isMobile={isMobile}
+              snoozes={getMyPrivate().snoozes || {}} digest={getMyPrivate().digest || null}
+              onMarkMilestone={(pid, mid, date) => markMilestones(pid, { [mid]: date })}
+              onInvoice={invoiceBillingRow} onSnooze={snoozeItem} onMarkReviewed={markReviewed}
+              onOpen={(p, tab) => { if (tab === "pm" || !p) { setView("pm"); return; } setSelectedProject(p); setDetailTab(tab || "overview"); }}
+              onStartReview={() => setView("review")} onSaveDigest={d => saveMyPrivate({ digest: d })} onTestEmail={sendTestDigest} />
+          ) : view === "review" && isAdmin ? (
+            <ReviewView projects={data.projects} phases={data.phases} schedule={data.schedule || {}} myName={myName} isMobile={isMobile}
+              onMarkMilestones={markMilestones} onUpdateProject={updateProject} onSaveReview={markReviewed}
+              onOpen={(p, tab) => { setSelectedProject(p); setDetailTab(tab || "overview"); }} onDone={() => setView("today")} />
           ) : view === "pm" && isAdmin ? (
             <PMCenter projects={data.projects} phases={data.phases} schedule={data.schedule || {}} myName={myName} canSeeMoney={perms.seeFinancials} isMobile={isMobile}
               onOpen={(p, tab) => { setSelectedProject(p); setDetailTab(tab || "overview"); }} />

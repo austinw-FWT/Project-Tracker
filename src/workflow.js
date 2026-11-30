@@ -65,8 +65,8 @@ export const MILESTONES = [
     help: "Checks itself when every material line is PO Issued, Ordered, Shipped or later. Due one lead time before start." },
   { id: "partsReceived", stage: "procure",  label: "All parts received",            due: ["start", -2],   auto: "received",
     help: "Checks itself when every material line is Delivered or Installed." },
-  { id: "roughIn",       stage: "install",  label: "Rough-in complete",             due: ["mid", 0],
-    help: "Usually triggers the progress invoice." },
+  { id: "roughIn",       stage: "install",  label: "Rough-in complete",             due: ["mid", 0],   field: true,
+    help: "Usually triggers the progress invoice. Foremen can mark this from Field Mode." },
   { id: "tested",        stage: "install",  label: "Programming & testing signed off", due: ["target", 0], auto: "tested", gate: "closeout",
     help: "Checks itself when the checklist's device test item is done." },
   { id: "installDone",   stage: "install",  label: "Installation complete",         due: ["target", 0],   auto: "installDone",
@@ -233,6 +233,8 @@ export function riskFlags(p, ctx = {}) {
   const ms = Object.fromEntries(milestoneStates(p, ctx).map(m => [m.id, m]));
   const installed = ms.installDone && ms.installDone.done;
   if (!kd.start || !kd.target) flags.push({ id: "nodates", level: "warn", label: "No start / target completion dates" });
+  const qd = quietDays(p, { ...ctx, today });
+  if (qd >= QUIET_DAYS) flags.push({ id: "quiet", level: "warn", label: `Gone quiet — no logs or updates in ${qd} working days` });
   if (kd.target && !installed && today > kd.target) flags.push({ id: "late", level: "bad", label: `${daysBetween(kd.target, today)} days past target completion` });
   const lt = laborTotals(p, ctx.laborPhases);
   if (lt.bid > 0) {
@@ -264,4 +266,45 @@ export function jobSummary(p, ctx = {}) {
     + toInvoice.filter(b => b.status === "late").length * 80 + toInvoice.length * 20
     + flags.filter(f => f.level === "bad").length * 60 + flags.filter(f => f.level === "warn").length * 15 + soon.length * 5;
   return { milestones: ms, open, overdue, soon, next, billing, toInvoice, flags, pct: Math.round((doneCount / ms.length) * 100), stage, score };
+}
+
+
+/* ── activity, quiet jobs, weekly review ───────────────────────── */
+const isWeekend = iso => { const d = new Date(iso + "T12:00:00").getDay(); return d === 0 || d === 6; };
+/** Working days (Mon–Fri) from a to b, not counting a. */
+export function workingDaysBetween(a, b) {
+  if (!a || !b || b <= a) return 0;
+  let n = 0, d = a;
+  while (d < b) { d = addDays(d, 1); if (!isWeekend(d)) n++; }
+  return n;
+}
+/** The most recent sign of life on a job: a log, a checked step, a review, an edit. */
+export function lastActivity(p) {
+  const dates = [];
+  (p.dailyLogs || []).forEach(l => l && dates.push(dayOf(l.date) || dayOf(l.createdAt)));
+  Object.values((p.workflow && p.workflow.milestones) || {}).forEach(r => r && dates.push(dayOf(r.date), dayOf(r.at)));
+  Object.values((p.checklist && p.checklist.items) || {}).forEach(r => r && dates.push(dayOf(r.at)));
+  if (p.workflow && p.workflow.lastReview) dates.push(dayOf(p.workflow.lastReview.at));
+  dates.push(dayOf(p.updatedAt), dayOf(p.createdAt));
+  return dates.filter(Boolean).sort().pop() || null;
+}
+export const QUIET_DAYS = 5;
+export const REVIEW_DAYS = 7;
+/** Started (or in Installation or later) and not yet in Warranties. */
+export function isLive(p, ctx = {}) {
+  if (!p || p.movedToWarranty) return false;
+  const today = ctx.today || dayOf(new Date());
+  const order = (ctx.phases || []).map(x => x.id);
+  const inst = order.indexOf("installation");
+  const at = order.indexOf(p.phaseId);
+  const kd = keyDates(p);
+  return (kd.start && kd.start <= today) || (inst >= 0 && at >= inst);
+}
+export function quietDays(p, ctx = {}) {
+  if (!isLive(p, ctx)) return 0;
+  return workingDaysBetween(lastActivity(p), ctx.today || dayOf(new Date()));
+}
+export function reviewAge(p, ctx = {}) {
+  const at = dayOf(p.workflow && p.workflow.lastReview && p.workflow.lastReview.at);
+  return at ? daysBetween(at, ctx.today || dayOf(new Date())) : null;
 }
