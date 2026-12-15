@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Plus, X, Lock, Zap, Check } from "lucide-react";
-import { CHECK_PHASES, OWNERS, checklistState, checklistProgress, isMine } from "./checklist.js";
+import { CHECK_PHASES, OWNERS, checklistState, checklistProgress, isMine, ownersOf } from "./checklist.js";
 
 /**
  * Checklist tab — project completion checklist (see checklist.js).
@@ -76,7 +76,7 @@ export default function ChecklistTab({ project, jobRole, myName, schedule, onSet
         </div>
       )}
       {!(project.projectTypes || []).length && !compact && (
-        <div style={{ fontSize: 12, color: T.mute, marginBottom: 10 }}>Tip: set Systems on the Overview tab to add the access, video, intrusion, cabling or network items.</div>
+        <div style={{ fontSize: 12, color: T.mute, marginBottom: 10 }}>Tip: set Systems on the Overview tab to add the access, video, intrusion, cabling, network or intercom items.</div>
       )}
 
       {CHECK_PHASES.map(ph => {
@@ -109,7 +109,7 @@ export default function ChecklistTab({ project, jobRole, myName, schedule, onSet
                         <div style={{ flex: 1, minWidth: 0, cursor: "pointer" }} onClick={() => setExpanded(ex ? null : s.id)}>
                           <div style={{ fontSize: compact ? 15 : 13.5, color: s.done ? T.sub : T.text, lineHeight: 1.45, textDecoration: s.na ? "line-through" : "none" }}>{s.text}</div>
                           <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 4, alignItems: "center" }}>
-                            <Badge color={OWNERS[s.owner]?.color || T.mute}>{OWNERS[s.owner]?.label || s.owner}</Badge>
+                            {ownersOf(s).map(o => <Badge key={o} color={OWNERS[o]?.color || T.mute}>{OWNERS[o]?.label || o}</Badge>)}
                             {s.hold && <Badge color="#ef4444"><Lock size={9} /> HOLD</Badge>}
                             {s.auto && <Badge color="#0ea5e9"><Zap size={9} /> AUTO</Badge>}
                             {s.system && <Badge color={T.mute}>{s.system}</Badge>}
@@ -155,7 +155,7 @@ export default function ChecklistTab({ project, jobRole, myName, schedule, onSet
 
 function AddItem({ T, onAdd, onCancel }) {
   const [text, setText] = useState(""); const [detail, setDetail] = useState("");
-  const [phase, setPhase] = useState("kickoff"); const [owner, setOwner] = useState("pm"); const [hold, setHold] = useState(false);
+  const [phase, setPhase] = useState("turnover"); const [owner, setOwner] = useState("pm"); const [hold, setHold] = useState(false);
   const inp = { padding: "8px 10px", borderRadius: 8, border: `1px solid ${T.line}`, background: T.input, color: T.text, fontSize: 13, fontFamily: "inherit", outline: "none" };
   return (
     <div style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: 11, padding: 14, marginTop: 6 }}>

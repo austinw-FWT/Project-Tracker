@@ -9,7 +9,7 @@ const STAGES = [
   { id: "design", name: "Design", color: "#3b82f6", icon: "📐" },
   { id: "bid", name: "Bid Submitted", color: "#0ea5e9", icon: "💰" },
 ];
-const PROJECT_TYPES = ["Access Control", "Video Surveillance", "Intrusion Detection", "Structured Cabling", "Network Infrastructure"];
+const PROJECT_TYPES = ["Access Control", "Video Surveillance", "Intrusion Detection", "Structured Cabling", "Network Infrastructure", "Video Intercom"];
 
 const CLOSED_STAGES = {
   "won":    { name: "Won",    color: "#10b981", icon: "🏆" },

@@ -52,7 +52,7 @@ const RECEIVED = new Set(["Delivered", "Installed"]);
 /* due: [anchor, days offset]; "lead" means minus the job's parts lead time */
 export const MILESTONES = [
   { id: "kickoff",       stage: "setup",    label: "Kickoff & estimator handoff",   due: ["award", 7],     auto: "kickoff",  gate: "installation",
-    help: "Checks itself when the checklist's handoff item is done." },
+    help: "Checks itself when the checklist's internal turnover meeting item is done." },
   { id: "dates",         stage: "setup",    label: "Start and target completion set", due: ["award", 7],   auto: "dates",    gate: "installation",
     help: "Every due date in this workflow is worked out from these. Set them on Overview." },
   { id: "design",        stage: "design",   label: "Design / layout drawings complete", due: ["start", -21], gate: "installation",
@@ -72,7 +72,7 @@ export const MILESTONES = [
   { id: "installDone",   stage: "install",  label: "Installation complete",         due: ["target", 0],   auto: "installDone",
     help: "Checks itself when the job moves to Punch List (that sets the completion date)." },
   { id: "closeoutPkg",   stage: "closeout", label: "Closeout package delivered",    due: ["completion", 14], auto: "closeoutPkg", gate: "warranty",
-    help: "Checks itself when the checklist's as-builts item is done." },
+    help: "Checks itself when the checklist's closeout package item is done." },
   { id: "training",      stage: "closeout", label: "Customer training signed off",  due: ["completion", 14], auto: "training", gate: "warranty",
     help: "Checks itself when the checklist's training item is done." },
   { id: "finalInvoice",  stage: "closeout", label: "Final invoice sent",            due: ["completion", 21], auto: "finalInvoice", gate: "warranty",
@@ -128,20 +128,20 @@ function autoState(p, ctx) {
   const last = plan[plan.length - 1];
   const clAt = id => dayOf(cl[id] && cl[id].rec && cl[id].rec.at);
   const dates = {
-    kickoff: clAt("k-handoff"), tested: clAt("p-test"), closeoutPkg: clAt("c-asbuilts"), training: clAt("c-training"),
+    kickoff: clAt("to-internal"), tested: clAt("pr-test"), closeoutPkg: clAt("co-package"), training: clAt("co-training"),
     installDone: dayOf(p.workflow && p.workflow.completedAt), warranty: dayOf(p.warrantyStartDate),
   };
   return {
     _dates: dates,
-    kickoff: doneCl("k-handoff"),
+    kickoff: doneCl("to-internal"),
     dates: !!(p.anticipatedStart && p.targetCompletion),
     submittalDoc: (p.documents || []).some(d => d && String(d.type || "").toLowerCase() === "submittal"),
     ordered: mats.length > 0 && mats.every(m => ORDERED.has(m.status)),
     received: mats.length > 0 && mats.every(m => RECEIVED.has(m.status)),
-    tested: doneCl("p-test"),
+    tested: doneCl("pr-test"),
     installDone: !!(p.workflow && p.workflow.completedAt) || atOrPast("punch-list") || !!p.movedToWarranty,
-    closeoutPkg: doneCl("c-asbuilts"),
-    training: doneCl("c-training"),
+    closeoutPkg: doneCl("co-package"),
+    training: doneCl("co-training"),
     finalInvoice: !!(last && last.invoiceNumber),
     warranty: !!p.movedToWarranty,
   };

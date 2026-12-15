@@ -53,7 +53,7 @@ const DEFAULT_PHASES = [
   { id: "punch-list", name: "Punch List", color: "#ef4444" },
   { id: "closeout", name: "Closeout", color: "#6b7280" },
 ];
-export const PROJECT_TYPES = ["Access Control", "Video Surveillance", "Intrusion Detection", "Structured Cabling", "Network Infrastructure"];
+export const PROJECT_TYPES = ["Access Control", "Video Surveillance", "Intrusion Detection", "Structured Cabling", "Network Infrastructure", "Video Intercom"];
 export const LABOR_PHASES = [
   { id: "rough-in", name: "Rough In" }, { id: "trim-out", name: "Trim Out" }, { id: "head-in", name: "Head In" },
   { id: "programming", name: "Programming" }, { id: "commissioning", name: "System Commissioning" },

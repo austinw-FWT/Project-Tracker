@@ -8,7 +8,7 @@ const STAGES = [
   { id: "bid", name: "Bid", color: "#0ea5e9" },
 ];
 
-const PROJECT_TYPES = ["Access Control","Video Surveillance","Intrusion Detection","Structured Cabling","Network Infrastructure"];
+const PROJECT_TYPES = ["Access Control","Video Surveillance","Intrusion Detection","Structured Cabling","Network Infrastructure","Video Intercom"];
 
 function genId(){return Date.now().toString(36)+Math.random().toString(36).slice(2,6)}
 
