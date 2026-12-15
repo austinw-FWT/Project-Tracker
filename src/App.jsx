@@ -19,6 +19,7 @@ import { resolveJobRole, getPermissions, JOB_ROLES, ROLE_LABEL, ROLE_COLOR } fro
 import Briefing from "./Briefing.jsx";
 import GuestMode from "./GuestMode.jsx";
 import { openLive, setIn } from "./liveSync.js";
+import { registerDrawingWriter } from "./drawings.js";
 import { gateBlockers, GATE_LABELS } from "./workflow.js";
 import { writeInList } from "./writeIns.js";
 import DataSplitPanel from "./DataSplitPanel.jsx";
@@ -577,6 +578,13 @@ function Tracker({ user, userRecord }) {
   /** One checklist item (see checklist.js). Written to its own path so two
       people ticking items at the same time never undo each other. */
   function setChecklist(pid, key, value) { setProjectPath(pid, `checklist/${key}`, value); }
+  /* Drawings: every redline write goes through drawings.js's outbox, which
+     calls this. A write for a job that's gone resolves (nothing to save). */
+  registerDrawingWriter((pid, path, value) => {
+    if (!latestData.current || !loadedOk.current) return Promise.reject(new Error("not loaded"));
+    const p = setProjectPath(pid, `drawings/${path}`, value);
+    return p === undefined ? Promise.resolve(true) : p;
+  });
   /** Write one nested value on a project ("workflow/milestones/design",
       "billingPlan/items/x"…) as its own path, so people editing different
       parts of a job at once never undo each other. Money paths are routed
@@ -590,7 +598,7 @@ function Tracker({ user, userRecord }) {
     const stamped = { [top]: nextTop, updatedAt: now };
     applyLocal({ ...latestData.current, projects: latestData.current.projects.map(p => p.id === pid ? { ...p, ...stamped } : p) });
     setSelectedProject(prev => prev?.id === pid ? { ...prev, ...stamped } : prev);
-    persist(patchProject(pid, { [path]: value === undefined ? null : value, updatedAt: now }));
+    return persist(patchProject(pid, { [path]: value === undefined ? null : value, updatedAt: now }));
   }
   /* ── Today / review actions ─────────────────────────────────── */
   /** Mark workflow steps done with the date each really happened ({ mid: date }). */

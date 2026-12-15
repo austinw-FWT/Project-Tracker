@@ -8,6 +8,7 @@ import { isNewTask, newTaskCount } from "./myTasks.js";
 import { WRITE_IN_ID, WRITE_IN_KINDS, buildWriteInLog } from "./writeIns.js";
 import { crewLabel, guestFields, pastHelpers, resolveTypedMember } from "./guestCrew.js";
 import ChecklistTab from "./ChecklistTab.jsx";
+import { FieldDrawingsCard } from "./Drawings.jsx";
 import { milestoneStates } from "./workflow.js";
 import { checklistState, checklistProgress, isMine } from "./checklist.js";
 
@@ -824,6 +825,9 @@ export default function FieldMode({ projects, teamRoster, schedule, myName, myLo
             <div style={{ fontSize: 11, color: T.inkFaint, marginTop: 8 }}>Tap a task to check it off.</div>
           </div>
         )}
+
+        {/* Drawings (redline in the field) */}
+        <FieldDrawingsCard project={detail} myName={myName} T={T} card={card} eyebrow={eyebrow} />
 
         {/* Documents */}
         {(docs.length > 0 || hiddenDocs > 0) && (

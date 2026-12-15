@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Plus, X, Edit2, Trash2, ClipboardList, Clock, Cable, CheckCircle2, Circle, FileText, Camera, MapPin, Phone, Mail, DollarSign, Building2, User, Layers, Package, Receipt, BookOpen, AlertTriangle, Image, FileSearch, TrendingUp, ClipboardCheck, Upload, Download, ExternalLink, ChevronDown, ShieldCheck, CalendarDays, ListChecks, Workflow } from "lucide-react";
+import { Plus, X, Edit2, Trash2, ClipboardList, Clock, Cable, CheckCircle2, Circle, FileText, Camera, MapPin, Phone, Mail, DollarSign, Building2, User, Layers, Package, Receipt, BookOpen, AlertTriangle, Image, FileSearch, TrendingUp, ClipboardCheck, Upload, Download, ExternalLink, ChevronDown, ShieldCheck, CalendarDays, ListChecks, Workflow, PenTool } from "lucide-react";
 import { PROJECT_TYPES, LABOR_PHASES, MATERIAL_STATUSES, TASK_CATEGORIES, genId } from "./App.jsx";
 import { bidHours, baseBidHours, changeOrderHours, changeOrderTotalHours, usedHours, loggedHours, adjustment, remainingHours, laborTotals } from "./laborMath.js";
 import { storage, storageRef, uploadBytes, getDownloadURL } from "./firebase.js";
@@ -9,6 +9,8 @@ import { taskRef, setTaskDone, setTaskAssignee, assignmentStamp } from "./myTask
 import { projectWarranty, WARRANTY_STATUS, WARRANTY_TERMS, daysLeftLabel, fmtDay, isoDay } from "./warranty.js";
 import { invoiceSnapshot } from "./InvoiceProgress.jsx";
 import ChecklistTab from "./ChecklistTab.jsx";
+import { DrawingsTab, pendingRedlines } from "./Drawings.jsx";
+import { useDrawingOutbox } from "./drawings.js";
 import WorkflowTab from "./WorkflowTab.jsx";
 import { jobSummary } from "./workflow.js";
 import { checklistState, checklistProgress } from "./checklist.js";
@@ -56,6 +58,8 @@ export default function ProjectDetail({ project, phases, phaseMap, teamRoster, o
   const showWorkflow = !!onPathSet && (jobRole === "admin" || jobRole === "foreman");
   const wfLate = showWorkflow ? jobSummary(project, { phases, schedule, laborPhases: LABOR_PHASES, money: !!perms?.seeFinancials }).overdue.length : 0;
   const checklistLabel = `Checklist ${clProg.pct}%`;
+  const drawOutbox = useDrawingOutbox();
+  const redlinesToReview = perms?.isAdminRole ? pendingRedlines(project, drawOutbox) : 0;
   const tabs = [
     { id: "overview", label: "Overview", icon: ClipboardList },
     ...(showWorkflow ? [{ id: "workflow", label: wfLate ? `Workflow · ${wfLate} late` : "Workflow", icon: Workflow }] : []),
@@ -66,6 +70,7 @@ export default function ProjectDetail({ project, phases, phaseMap, teamRoster, o
     ...(canSeeMoney ? [{ id: "invoices", label: "Invoices", icon: Receipt }] : []),
     ...(canSeeMoney ? [{ id: "changeorders", label: "Change Orders", icon: AlertTriangle }] : []),
     { id: "scope", label: "Scope", icon: Cable },
+    { id: "drawings", label: redlinesToReview ? `Drawings · ${redlinesToReview}` : "Drawings", icon: PenTool },
     { id: "tasks", label: "Tasks", icon: CheckCircle2 },
     { id: "dailylog", label: "Daily Log", icon: BookOpen },
     { id: "photos", label: "Photos", icon: Image },
@@ -277,6 +282,7 @@ export default function ProjectDetail({ project, phases, phaseMap, teamRoster, o
         {visibleTab === "profit" && <ProfitTab project={project} />}
         {visibleTab === "punchlist" && <PunchListTab project={project} onUpdate={onUpdate} />}
         {visibleTab === "docs" && <DocsTab project={project} onUpdate={onUpdate} />}
+        {visibleTab === "drawings" && <DrawingsTab project={project} myName={myName} perms={perms} onUpdate={onUpdate} isMobile={isMobile} />}
         {visibleTab === "notes" && <NotesTab project={project} onUpdate={onUpdate} />}
       </div>
 
