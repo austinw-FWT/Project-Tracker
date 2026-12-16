@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { Plus, X, Edit2, Trash2, ClipboardList, Clock, Cable, CheckCircle2, Circle, FileText, Camera, MapPin, Phone, Mail, DollarSign, Building2, User, Layers, Package, Receipt, BookOpen, AlertTriangle, Image, FileSearch, TrendingUp, ClipboardCheck, Upload, Download, ExternalLink, ChevronDown, ShieldCheck, CalendarDays, ListChecks, Workflow, PenTool, History, ChevronRight, PencilLine } from "lucide-react";
+import ProjectMetrics from "./ProjectMetrics.jsx";
 import { buildSections, defaultSub, SECTION_OF, logStatus, logLabel, LOG_COLORS, isClosing } from "./projectNav.js";
 import { PROJECT_TYPES, LABOR_PHASES, MATERIAL_STATUSES, TASK_CATEGORIES, genId } from "./App.jsx";
 import { bidHours, baseBidHours, changeOrderHours, changeOrderTotalHours, usedHours, loggedHours, adjustment, remainingHours, laborTotals } from "./laborMath.js";
@@ -79,6 +80,19 @@ export default function ProjectDetail({ project, phases, phaseMap, teamRoster, o
   const [showTabPicker, setShowTabPicker] = useState(false);
   const [showPhasePicker, setShowPhasePicker] = useState(false);
   const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
+  // Metrics panel: wide screens only, remembered open/closed per browser.
+  // Measured on the page area (not the window) so an open app sidebar counts.
+  const pageRef = useRef(null);
+  const [isWide, setIsWide] = useState(() => window.innerWidth >= 1440);
+  useEffect(() => {
+    const host = pageRef.current?.parentElement;
+    if (!host || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setIsWide(host.clientWidth >= 1400));
+    ro.observe(host);
+    return () => ro.disconnect();
+  }, []);
+  const [metricsHidden, setMetricsHidden] = useState(() => { try { return localStorage.getItem("fwt-metrics-hidden") === "1"; } catch { return false; } });
+  const toggleMetrics = () => setMetricsHidden(h => { try { localStorage.setItem("fwt-metrics-hidden", h ? "0" : "1"); } catch {} return !h; });
   useEffect(() => { if (!editMode) setForm(project); }, [project, editMode]);
   useEffect(() => {
     const handler = () => setIsMobile(window.innerWidth < 768);
@@ -136,7 +150,7 @@ export default function ProjectDetail({ project, phases, phaseMap, teamRoster, o
   const logBtnWrites = !!onWriteLog && role === "foreman" && (log.state === "due" || log.state === "missed");
 
   return (
-    <div style={{ maxWidth: isMobile ? 940 : 1180, margin: "0 auto", padding: isMobile ? "14px 14px" : "20px 24px" }}>
+    <div ref={pageRef} style={{ maxWidth: isMobile ? 940 : isWide && !metricsHidden ? 1520 : 1180, margin: "0 auto", padding: isMobile ? "14px 14px" : "20px 24px" }}>
       {/* Header — stacks vertically on mobile */}
       <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", alignItems: isMobile ? "stretch" : "flex-start", justifyContent: "space-between", marginBottom: 16, gap: 12 }}>
         <div style={{ minWidth: 0, flex: 1 }}>
@@ -378,6 +392,7 @@ export default function ProjectDetail({ project, phases, phaseMap, teamRoster, o
           {visibleTab === "docs" && <DocsTab project={project} onUpdate={onUpdate} />}
           {visibleTab === "drawings" && <DrawingsTab project={project} myName={myName} perms={perms} onUpdate={onUpdate} isMobile={isMobile} />}
         </div>
+        {isWide && <ProjectMetrics project={project} schedule={schedule || {}} phases={phases} laborPhases={LABOR_PHASES} canSeeMoney={canSeeMoney} onOpen={openTab} collapsed={metricsHidden} onToggle={toggleMetrics} />}
       </div>
 
       {/* History drawer — Activity notes, opened from the header */}
