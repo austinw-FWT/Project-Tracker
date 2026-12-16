@@ -6,6 +6,7 @@ import { openOutlookCompose } from "./emailHelper.js";
 import { uploadLogPhotos, previewUrl, describeUploadError } from "./photoUtils.js";
 import { crewLabel, guestFields, pastHelpers, resolveTypedMember } from "./guestCrew.js";
 import { WRITE_IN_ID, WRITE_IN_KINDS, buildWriteInLog } from "./writeIns.js";
+import { localIso } from "./projectSchedule.js";
 
 function genId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
@@ -96,9 +97,10 @@ function useIsMobileLog() {
   return m;
 }
 
-export default function MyDailyLog({ dailyLogs, projects, teamRoster, myName, myEmail, predefinedEmail, onSubmit, onDeleteLog }) {
+export default function MyDailyLog({ dailyLogs, projects, teamRoster, myName, myEmail, predefinedEmail, onSubmit, onDeleteLog, startProjectId, onStartUsed }) {
   const [tab, setTab] = useState("new");
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  // Local calendar day — toISOString() rolls to tomorrow after 4/5pm Pacific.
+  const [date, setDate] = useState(() => localIso(new Date()));
   const [entries, setEntries] = useState([]);
   const [expandedArchive, setExpandedArchive] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -110,6 +112,14 @@ export default function MyDailyLog({ dailyLogs, projects, teamRoster, myName, my
   const rosterNames = (teamRoster || []).map(t => t.name);
   const helperHistory = pastHelpers(projects, rosterNames);
   const [helperForm, setHelperForm] = useState(null);   // { entryId, name, from } while the "add helper" row is open
+
+  // Opened from a project's "Write today's log" — start with that job added.
+  useEffect(() => {
+    if (!startProjectId) return;
+    setTab("new");
+    addProjectEntry(startProjectId);
+    onStartUsed && onStartUsed();
+  }, [startProjectId]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Add a project entry ──
   function addProjectEntry(projectId) {

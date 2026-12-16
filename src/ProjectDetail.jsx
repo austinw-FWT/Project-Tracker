@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
-import { Plus, X, Edit2, Trash2, ClipboardList, Clock, Cable, CheckCircle2, Circle, FileText, Camera, MapPin, Phone, Mail, DollarSign, Building2, User, Layers, Package, Receipt, BookOpen, AlertTriangle, Image, FileSearch, TrendingUp, ClipboardCheck, Upload, Download, ExternalLink, ChevronDown, ShieldCheck, CalendarDays, ListChecks, Workflow, PenTool } from "lucide-react";
+import { Plus, X, Edit2, Trash2, ClipboardList, Clock, Cable, CheckCircle2, Circle, FileText, Camera, MapPin, Phone, Mail, DollarSign, Building2, User, Layers, Package, Receipt, BookOpen, AlertTriangle, Image, FileSearch, TrendingUp, ClipboardCheck, Upload, Download, ExternalLink, ChevronDown, ShieldCheck, CalendarDays, ListChecks, Workflow, PenTool, History, ChevronRight, PencilLine } from "lucide-react";
+import { buildSections, defaultSub, SECTION_OF, logStatus, logLabel, LOG_COLORS, isClosing } from "./projectNav.js";
 import { PROJECT_TYPES, LABOR_PHASES, MATERIAL_STATUSES, TASK_CATEGORIES, genId } from "./App.jsx";
 import { bidHours, baseBidHours, changeOrderHours, changeOrderTotalHours, usedHours, loggedHours, adjustment, remainingHours, laborTotals } from "./laborMath.js";
 import { storage, storageRef, uploadBytes, getDownloadURL } from "./firebase.js";
@@ -21,6 +22,37 @@ const sS = { fontSize: 10, fontWeight: 600, color: "#64748b", marginBottom: 3, d
 function IR({ icon: Icon, label, value }) { return (<div><div style={lS}>{label}</div><div style={{ fontSize: 13, color: value ? "#e2e8f0" : "#334155", display: "flex", alignItems: "center", gap: 6 }}><Icon size={13} style={{ color: "#475569" }} />{value || "—"}</div></div>); }
 function SC({ label, value, color }) { return (<div style={{ background: "#0A192F", borderRadius: 10, padding: "14px 16px", borderLeft: `3px solid ${color}` }}><div style={{ fontSize: 11, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 4 }}>{label}</div><div style={{ fontSize: 20, fontWeight: 700, color, fontFamily: "'Outfit',sans-serif" }}>{value}</div></div>); }
 
+/* ── Section rail helpers ── */
+const SECTION_ICONS = { overview: ClipboardList, dailylog: BookOpen, workflow: Workflow, schedule: CalendarDays, scope: Cable, drawings: PenTool, tasks: ClipboardCheck, materials: Package, money: Receipt, docs: FileText };
+function SectionIcon({ id, ...rest }) { const I = SECTION_ICONS[id] || ClipboardList; return <I {...rest} />; }
+function RailBadge({ b }) {
+  if (!b) return null;
+  if (b.dot) return <span title={b.title} style={{ width: 8, height: 8, borderRadius: "50%", background: b.dot, flexShrink: 0 }} />;
+  return <span title={b.title} style={{ fontSize: 10.5, fontWeight: 800, padding: "1px 7px", borderRadius: 10, background: b.color + "22", color: b.color === "#64748b" ? "#94a3b8" : b.color, flexShrink: 0, whiteSpace: "nowrap" }}>{b.text}</span>;
+}
+/** Top of Overview: only what needs a look, each one a link to the right place. */
+function AttentionStrip({ items, onGo, isMobile }) {
+  if (!items.length) return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "#64748b", marginBottom: 14 }}>
+      <CheckCircle2 size={14} style={{ color: "#10b981" }} /> Nothing needs attention right now.
+    </div>
+  );
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(230px, 1fr))", gap: 8, marginBottom: 16 }}>
+      {items.map(it => (
+        <button key={it.key} onClick={() => onGo(it.go)}
+          style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 10, border: "1px solid #1A3050", borderLeft: `3px solid ${it.color}`, background: "#0A192F", cursor: "pointer", fontFamily: "inherit", textAlign: "left", minHeight: isMobile ? 48 : "auto" }}>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <span style={{ display: "block", fontSize: 12.5, fontWeight: 700, color: "#e2e8f0" }}>{it.text}</span>
+            {it.sub && <span style={{ display: "block", fontSize: 11, color: "#64748b", marginTop: 2 }}>{it.sub}</span>}
+          </span>
+          <ChevronRight size={15} style={{ color: "#475569", flexShrink: 0 }} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const FB_FUNCTIONS_URL = "https://us-central1-fwt-lv-tracker.cloudfunctions.net";
 
 async function callFunction(name, data) {
@@ -35,7 +67,7 @@ async function callFunction(name, data) {
   } catch (e) { console.error(`Function ${name} failed:`, e); return null; }
 }
 
-export default function ProjectDetail({ project, phases, phaseMap, teamRoster, onUpdate, onDelete, detailTab, setDetailTab, assignTaskToMember, perms, schedule, projects, onScheduleChange, myName, jobRole, onChecklistSet, onPathSet }) {
+export default function ProjectDetail({ project, phases, phaseMap, teamRoster, onUpdate, onDelete, detailTab, setDetailTab, assignTaskToMember, perms, schedule, projects, onScheduleChange, myName, jobRole, onChecklistSet, onPathSet, onWriteLog }) {
   const canSeeMoney = perms ? perms.seeFinancials : true;
   // Admins and foremen can put crew on a job; techs see the schedule read-only.
   const canSchedule = !!onScheduleChange && (perms ? (perms.isAdminRole || perms.jobRole === "foreman") : true);
@@ -60,32 +92,51 @@ export default function ProjectDetail({ project, phases, phaseMap, teamRoster, o
   const checklistLabel = `Checklist ${clProg.pct}%`;
   const drawOutbox = useDrawingOutbox();
   const redlinesToReview = perms?.isAdminRole ? pendingRedlines(project, drawOutbox) : 0;
-  const tabs = [
-    { id: "overview", label: "Overview", icon: ClipboardList },
-    ...(showWorkflow ? [{ id: "workflow", label: wfLate ? `Workflow · ${wfLate} late` : "Workflow", icon: Workflow }] : []),
-    ...(onChecklistSet ? [{ id: "checklist", label: checklistLabel, icon: ListChecks }] : []),
-    ...(schedule ? [{ id: "schedule", label: "Schedule", icon: CalendarDays }] : []),
-    { id: "hours", label: "Hours", icon: Clock },
-    { id: "materials", label: "Materials", icon: Package },
-    ...(canSeeMoney ? [{ id: "invoices", label: "Invoices", icon: Receipt }] : []),
-    ...(canSeeMoney ? [{ id: "changeorders", label: "Change Orders", icon: AlertTriangle }] : []),
-    { id: "scope", label: "Scope", icon: Cable },
-    { id: "drawings", label: redlinesToReview ? `Drawings · ${redlinesToReview}` : "Drawings", icon: PenTool },
-    { id: "tasks", label: "Tasks", icon: CheckCircle2 },
-    { id: "dailylog", label: "Daily Log", icon: BookOpen },
-    { id: "photos", label: "Photos", icon: Image },
-    { id: "rfis", label: "RFIs", icon: FileSearch },
-    ...(canSeeMoney ? [{ id: "profit", label: "Profit", icon: TrendingUp }] : []),
-    { id: "punchlist", label: "Punch List", icon: ClipboardCheck },
-    { id: "docs", label: "Docs", icon: FileText },
-    { id: "notes", label: "Activity", icon: Clock },
-  ];
-  const visibleTab = tabs.some(t => t.id === detailTab) ? detailTab : "overview";
+  /* ── Navigation: sections + sub-views (see projectNav.js) ── */
+  const role = jobRole || perms?.jobRole || "admin";
+  const sections = buildSections({ jobRole: role, phaseId: project.phaseId, flags: { workflow: showWorkflow, checklist: !!onChecklistSet, schedule: !!schedule, money: canSeeMoney } });
+  const allSubs = sections.flatMap(s => s.subs.map(sub => sub.id));
+  // "notes" (Activity) lives in the History drawer now — old links still land there.
+  const [showHistory, setShowHistory] = useState(false);
+  useEffect(() => { if (detailTab === "notes") { setShowHistory(true); setDetailTab("overview"); } }, [detailTab]);
+  const visibleTab = allSubs.includes(detailTab) ? detailTab : "overview";
   const cp = phaseMap[project.phaseId];
-  const currentTab = tabs.find(t => t.id === detailTab) || tabs[0];
+  const currentSection = sections.find(s => s.subs.some(sub => sub.id === visibleTab)) || sections[0];
+  const currentSub = currentSection.subs.find(sub => sub.id === visibleTab) || currentSection.subs[0];
+  // Remember the last sub-view per section for this visit (e.g. Scope → RFIs).
+  const lastSub = useRef({});
+  useEffect(() => { lastSub.current[currentSection.id] = visibleTab; }, [visibleTab, currentSection.id]);
+  useEffect(() => { lastSub.current = {}; }, [project.id]);
+  const openSection = sec => setDetailTab(lastSub.current[sec.id] && sec.subs.some(s => s.id === lastSub.current[sec.id]) ? lastSub.current[sec.id] : defaultSub(sec, project.phaseId));
+  const openTab = id => {
+    if (id === "notes") { setShowHistory(true); return; }
+    if (allSubs.includes(id)) setDetailTab(id);
+  };
+
+  /* ── Status used by the header, rail badges and Overview strip ── */
+  const log = logStatus(project, schedule || {});
+  const openTasks = (project.tasks || []).filter(t => !t.done).length;
+  const openPunch = (project.punchList || []).filter(p => !p.done).length;
+  const billGap = (() => { if (!canSeeMoney) return false; const s = invoiceSnapshot(project); return s.contract > 0 && s.gapPct !== null && s.gapPct >= 0.15 && s.outstanding > 0; })();
+  const badges = {
+    dailylog: { dot: LOG_COLORS[log.state], title: logLabel(log) },
+    workflow: wfLate ? { text: `${wfLate} late`, color: "#ef4444" } : (onChecklistSet ? { text: `${clProg.pct}%`, color: "#64748b" } : null),
+    drawings: redlinesToReview ? { text: String(redlinesToReview), color: "#f59e0b", title: "Redlines to review" } : null,
+    tasks: (openTasks + openPunch) ? { text: String(openTasks + openPunch), color: openPunch && isClosing(project.phaseId) ? "#ef4444" : "#64748b", title: `${openTasks} open task${openTasks === 1 ? "" : "s"} · ${openPunch} open punch` } : null,
+    money: billGap ? { text: "bill", color: "#f59e0b", title: "Work is ahead of billing" } : null,
+  };
+  const subBadge = {
+    workflow: wfLate ? `${wfLate} late` : "",
+    checklist: `${clProg.pct}%`,
+    tasks: openTasks ? String(openTasks) : "",
+    punchlist: openPunch ? String(openPunch) : "",
+    photos: String((project.photoLog || []).length + (project.dailyLogs || []).reduce((n, l) => n + (l.photos || []).length, 0) || ""),
+  };
+  // Foremen with a log due go straight to writing it; everyone else opens the Daily Log section.
+  const logBtnWrites = !!onWriteLog && role === "foreman" && (log.state === "due" || log.state === "missed");
 
   return (
-    <div style={{ maxWidth: 940, margin: "0 auto", padding: isMobile ? "14px 14px" : "20px 24px" }}>
+    <div style={{ maxWidth: isMobile ? 940 : 1180, margin: "0 auto", padding: isMobile ? "14px 14px" : "20px 24px" }}>
       {/* Header — stacks vertically on mobile */}
       <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", alignItems: isMobile ? "stretch" : "flex-start", justifyContent: "space-between", marginBottom: 16, gap: 12 }}>
         <div style={{ minWidth: 0, flex: 1 }}>
@@ -95,7 +146,14 @@ export default function ProjectDetail({ project, phases, phaseMap, teamRoster, o
           </div>
           <div style={{ fontSize: 14, color: "#94a3b8" }}>{project.customer}</div>
         </div>
-        <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
+        <div style={{ display: "flex", gap: 8, flexShrink: 0, flexWrap: isMobile ? "wrap" : "nowrap" }}>
+          {/* Daily log — always one click away, with today's status */}
+          <button onClick={() => logBtnWrites ? onWriteLog(project.id) : openTab("dailylog")} title={logBtnWrites ? "Write today's log for this job" : log.last ? `Last log ${log.last}` : "No logs yet"}
+            style={{ flex: isMobile ? "1 1 100%" : "0 0 auto", padding: isMobile ? "10px 14px" : "7px 14px", borderRadius: 8, border: `1px solid ${LOG_COLORS[log.state]}88`, background: LOG_COLORS[log.state] + "18", color: log.state === "idle" ? "#cbd5e1" : "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", display: "flex", alignItems: "center", justifyContent: "center", gap: 7, minHeight: isMobile ? 44 : "auto", whiteSpace: "nowrap" }}>
+            <span style={{ width: 8, height: 8, borderRadius: "50%", background: LOG_COLORS[log.state], flexShrink: 0 }} />
+            {logBtnWrites ? <><PencilLine size={14} /> {log.state === "missed" ? logLabel(log) : "Write today's log"}</> : <><BookOpen size={14} /> {logLabel(log)}</>}
+          </button>
+          <button onClick={() => setShowHistory(true)} title="Activity & notes" style={{ flex: isMobile ? 1 : "0 0 auto", padding: isMobile ? "10px 14px" : "7px 12px", borderRadius: 8, border: "1px solid #1A3050", background: "#0F2444", color: "#cbd5e1", fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, minHeight: isMobile ? 44 : "auto" }}><History size={14} />{isMobile && " Activity"}</button>
           <button onClick={() => { setForm(project); setEditMode(!editMode); }} style={{ flex: isMobile ? 1 : "0 0 auto", padding: isMobile ? "10px 14px" : "7px 14px", borderRadius: 8, border: "1px solid #1A3050", background: "#0F2444", color: "#cbd5e1", fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, minHeight: isMobile ? 44 : "auto" }}><Edit2 size={14} /> Edit</button>
           {!confirmDelete ? <button onClick={() => setConfirmDelete(true)} style={{ flex: isMobile ? 1 : "0 0 auto", padding: isMobile ? "10px 14px" : "7px 14px", borderRadius: 8, border: "1px solid #7f1d1d", background: "transparent", color: "#ef4444", fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, minHeight: isMobile ? 44 : "auto" }}><Trash2 size={14} /> Delete</button>
           : <button onClick={onDelete} style={{ flex: isMobile ? 1 : "0 0 auto", padding: isMobile ? "10px 14px" : "7px 14px", borderRadius: 8, border: "none", background: "#dc2626", color: "#fff", fontSize: 13, cursor: "pointer", fontFamily: "inherit", fontWeight: 700, minHeight: isMobile ? 44 : "auto" }}>Confirm Delete</button>}
@@ -237,8 +295,8 @@ export default function ProjectDetail({ project, phases, phaseMap, teamRoster, o
         );
       })()}
 
-      {/* Tabs — on mobile, single dropdown selector; on desktop, horizontal strip */}
-      {isMobile ? (
+      {/* Sections — desktop: left rail, everything visible; mobile: "Jump to" sheet */}
+      {isMobile && (
         <button
           onClick={() => setShowTabPicker(true)}
           style={{
@@ -252,39 +310,91 @@ export default function ProjectDetail({ project, phases, phaseMap, teamRoster, o
             minHeight: 48,
           }}
         >
-          <currentTab.icon size={16} style={{ color: "#82CC4A", flexShrink: 0 }} />
-          <span style={{ flex: 1, textAlign: "left" }}>{currentTab.label}</span>
+          <SectionIcon id={currentSection.id} size={16} style={{ color: "#82CC4A", flexShrink: 0 }} />
+          <span style={{ flex: 1, textAlign: "left" }}>{currentSection.label}</span>
           <ChevronDown size={18} style={{ color: "#82CC4A" }} />
         </button>
-      ) : (
-        <div style={{ display: "flex", gap: 2, marginBottom: 20, borderBottom: "1px solid #1A3050", overflowX: "auto", paddingBottom: 1 }}>
-          {tabs.map(tab => (<button key={tab.id} onClick={() => setDetailTab(tab.id)} style={{ padding: "9px 12px", border: "none", background: "none", cursor: "pointer", color: visibleTab === tab.id ? "#fff" : "#64748b", borderBottom: visibleTab === tab.id ? "2px solid #69BE28" : "2px solid transparent", fontSize: 11, fontWeight: 600, fontFamily: "inherit", display: "flex", alignItems: "center", gap: 4, whiteSpace: "nowrap" }}><tab.icon size={12} /> {tab.label}</button>))}
-        </div>
       )}
 
-      <div style={{ background: "#0F2444", borderRadius: 12, border: "1px solid #1A3050", padding: isMobile ? 14 : 20 }}>
-        {visibleTab === "overview" && <>
-          {!editMode && <WhereWeStand project={project} phaseMap={phaseMap} schedule={schedule || {}} canSeeMoney={canSeeMoney} laborPhases={LABOR_PHASES} onUpdate={onUpdate} myName={myName} onOpenTab={id => tabs.some(t => t.id === id) && setDetailTab(id)} isMobile={isMobile} />}
-          <OverviewTab project={project} form={form} setForm={setForm} editMode={editMode} setEditMode={setEditMode} onUpdate={onUpdate} teamRoster={teamRoster} isMobile={isMobile} canSeeMoney={canSeeMoney} />
-        </>}
-        {visibleTab === "schedule" && <ScheduleTab project={project} schedule={schedule || {}} teamRoster={teamRoster} projects={projects || []} onScheduleChange={onScheduleChange} canSchedule={canSchedule} isMobile={isMobile} />}
-        {visibleTab === "workflow" && showWorkflow && <WorkflowTab project={project} phases={phases} jobRole={jobRole} canSeeMoney={!!perms?.seeFinancials} myName={myName} schedule={schedule || {}} onSet={onPathSet} onUpdate={onUpdate} genId={genId} isMobile={isMobile} />}
-        {visibleTab === "checklist" && <ChecklistTab project={project} jobRole={jobRole || perms?.jobRole || "admin"} myName={myName} schedule={schedule || {}} onSet={onChecklistSet} isMobile={isMobile} />}
-        {visibleTab === "hours" && <HoursTab project={project} onUpdate={onUpdate} />}
-        {visibleTab === "materials" && <MaterialsTab canSeeMoney={canSeeMoney} project={project} onUpdate={onUpdate} />}
-        {visibleTab === "invoices" && <InvoiceTab project={project} onUpdate={onUpdate} />}
-        {visibleTab === "changeorders" && <ChangeOrdersTab project={project} onUpdate={onUpdate} />}
-        {visibleTab === "scope" && <ScopeTab project={project} onUpdate={onUpdate} />}
-        {visibleTab === "tasks" && <TasksTab project={project} onUpdate={onUpdate} teamRoster={teamRoster} myName={myName} />}
-        {visibleTab === "dailylog" && <DailyLogTab project={project} onUpdate={onUpdate} />}
-        {visibleTab === "photos" && <PhotoLogTab project={project} onUpdate={onUpdate} />}
-        {visibleTab === "rfis" && <RFITab project={project} onUpdate={onUpdate} />}
-        {visibleTab === "profit" && <ProfitTab project={project} />}
-        {visibleTab === "punchlist" && <PunchListTab project={project} onUpdate={onUpdate} />}
-        {visibleTab === "docs" && <DocsTab project={project} onUpdate={onUpdate} />}
-        {visibleTab === "drawings" && <DrawingsTab project={project} myName={myName} perms={perms} onUpdate={onUpdate} isMobile={isMobile} />}
-        {visibleTab === "notes" && <NotesTab project={project} onUpdate={onUpdate} />}
+      <div style={{ display: "flex", gap: 18, alignItems: "flex-start" }}>
+        {!isMobile && (
+          <nav aria-label="Project sections" style={{ width: 196, flexShrink: 0, position: "sticky", top: 12, display: "flex", flexDirection: "column", gap: 2 }}>
+            {sections.map(sec => {
+              const active = sec.id === currentSection.id;
+              return (
+                <button key={sec.id} onClick={() => openSection(sec)} aria-current={active ? "page" : undefined}
+                  style={{ display: "flex", alignItems: "center", gap: 9, width: "100%", padding: "9px 10px", borderRadius: 8, border: "none", borderLeft: active ? "3px solid #69BE28" : "3px solid transparent", background: active ? "#0F2444" : "transparent", color: active ? "#fff" : "#94a3b8", fontSize: 13, fontWeight: active ? 700 : 600, cursor: "pointer", fontFamily: "inherit", textAlign: "left" }}>
+                  <SectionIcon id={sec.id} size={15} style={{ color: active ? "#82CC4A" : "#64748b", flexShrink: 0 }} />
+                  <span style={{ flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sec.label}</span>
+                  <RailBadge b={badges[sec.id]} />
+                </button>
+              );
+            })}
+          </nav>
+        )}
+
+        <div style={{ flex: 1, minWidth: 0, background: "#0F2444", borderRadius: 12, border: "1px solid #1A3050", padding: isMobile ? 14 : 20 }}>
+          {currentSection.subs.length > 1 && (
+            <div role="tablist" style={{ display: "flex", gap: 4, marginBottom: 16, padding: 3, background: "#0A192F", borderRadius: 9, width: isMobile ? "100%" : "fit-content", maxWidth: "100%", overflowX: "auto" }}>
+              {currentSection.subs.map(sub => {
+                const on = sub.id === currentSub.id;
+                return (
+                  <button key={sub.id} role="tab" aria-selected={on} onClick={() => setDetailTab(sub.id)}
+                    style={{ flex: isMobile ? 1 : "0 0 auto", padding: isMobile ? "9px 10px" : "6px 14px", borderRadius: 7, border: "none", background: on ? "#1A3050" : "transparent", color: on ? "#fff" : "#64748b", fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, minHeight: isMobile ? 40 : "auto" }}>
+                    {sub.label}
+                    {subBadge[sub.id] && <span style={{ fontSize: 10.5, fontWeight: 800, color: sub.id === "workflow" ? "#ef4444" : on ? "#82CC4A" : "#475569" }}>{subBadge[sub.id]}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {visibleTab === "overview" && <>
+            {!editMode && <AttentionStrip items={[
+              log.state === "missed" && { key: "log", color: LOG_COLORS.missed, text: `Daily log missing for ${log.missed.length} scheduled day${log.missed.length === 1 ? "" : "s"}`, sub: log.missed.slice(-3).map(d => new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })).join(", "), go: "dailylog" },
+              log.state === "due" && { key: "log", color: LOG_COLORS.due, text: "Crew is scheduled today — no log yet", go: "dailylog" },
+              wfLate > 0 && { key: "wf", color: "#ef4444", text: `${wfLate} workflow step${wfLate === 1 ? "" : "s"} late`, go: "workflow" },
+              redlinesToReview > 0 && { key: "red", color: "#f59e0b", text: `${redlinesToReview} redline${redlinesToReview === 1 ? "" : "s"} to review`, go: "drawings" },
+              openPunch > 0 && isClosing(project.phaseId) && { key: "punch", color: "#ef4444", text: `${openPunch} open punch item${openPunch === 1 ? "" : "s"}`, go: "punchlist" },
+              billGap && { key: "bill", color: "#f59e0b", text: "Work is ahead of billing", go: "invoices" },
+            ].filter(Boolean)} onGo={openTab} isMobile={isMobile} />}
+            {!editMode && <WhereWeStand project={project} phaseMap={phaseMap} schedule={schedule || {}} canSeeMoney={canSeeMoney} laborPhases={LABOR_PHASES} onUpdate={onUpdate} myName={myName} onOpenTab={openTab} isMobile={isMobile} />}
+            <OverviewTab project={project} form={form} setForm={setForm} editMode={editMode} setEditMode={setEditMode} onUpdate={onUpdate} teamRoster={teamRoster} isMobile={isMobile} canSeeMoney={canSeeMoney} />
+          </>}
+          {visibleTab === "schedule" && <ScheduleTab project={project} schedule={schedule || {}} teamRoster={teamRoster} projects={projects || []} onScheduleChange={onScheduleChange} canSchedule={canSchedule} isMobile={isMobile} />}
+          {visibleTab === "workflow" && showWorkflow && <WorkflowTab project={project} phases={phases} jobRole={jobRole} canSeeMoney={!!perms?.seeFinancials} myName={myName} schedule={schedule || {}} onSet={onPathSet} onUpdate={onUpdate} genId={genId} isMobile={isMobile} />}
+          {visibleTab === "checklist" && <ChecklistTab project={project} jobRole={role} myName={myName} schedule={schedule || {}} onSet={onChecklistSet} isMobile={isMobile} />}
+          {visibleTab === "hours" && <HoursTab project={project} onUpdate={onUpdate} />}
+          {visibleTab === "materials" && <MaterialsTab canSeeMoney={canSeeMoney} project={project} onUpdate={onUpdate} />}
+          {visibleTab === "invoices" && <InvoiceTab project={project} onUpdate={onUpdate} />}
+          {visibleTab === "changeorders" && <ChangeOrdersTab project={project} onUpdate={onUpdate} />}
+          {visibleTab === "scope" && <ScopeTab project={project} onUpdate={onUpdate} canSeeMoney={canSeeMoney} onOpenTab={openTab} />}
+          {visibleTab === "tasks" && <TasksTab project={project} onUpdate={onUpdate} teamRoster={teamRoster} myName={myName} />}
+          {visibleTab === "dailylog" && <DailyLogTab project={project} onUpdate={onUpdate} log={log} onWriteLog={onWriteLog && (role === "foreman" || role === "admin") ? () => onWriteLog(project.id) : null} />}
+          {visibleTab === "photos" && <PhotoLogTab project={project} onUpdate={onUpdate} />}
+          {visibleTab === "rfis" && <RFITab project={project} onUpdate={onUpdate} />}
+          {visibleTab === "profit" && <ProfitTab project={project} />}
+          {visibleTab === "punchlist" && <PunchListTab project={project} onUpdate={onUpdate} />}
+          {visibleTab === "docs" && <DocsTab project={project} onUpdate={onUpdate} />}
+          {visibleTab === "drawings" && <DrawingsTab project={project} myName={myName} perms={perms} onUpdate={onUpdate} isMobile={isMobile} />}
+        </div>
       </div>
+
+      {/* History drawer — Activity notes, opened from the header */}
+      {showHistory && (
+        <>
+          <div onClick={() => setShowHistory(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 200 }} />
+          <aside aria-label="Activity" style={isMobile
+            ? { position: "fixed", left: 0, right: 0, bottom: 0, maxHeight: "80vh", overflowY: "auto", background: "#0F2444", borderTop: "1px solid #334155", borderRadius: "16px 16px 0 0", padding: 16, paddingBottom: "max(16px, env(safe-area-inset-bottom))", zIndex: 201 }
+            : { position: "fixed", top: 0, right: 0, bottom: 0, width: 420, maxWidth: "92vw", overflowY: "auto", background: "#0F2444", borderLeft: "1px solid #334155", padding: 20, zIndex: 201, boxShadow: "-12px 0 32px rgba(0,0,0,0.35)" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
+              <div style={{ fontSize: 15, fontWeight: 700, color: "#fff", display: "flex", alignItems: "center", gap: 8 }}><History size={16} style={{ color: "#82CC4A" }} /> Activity</div>
+              <button onClick={() => setShowHistory(false)} style={{ width: 36, height: 36, borderRadius: 8, border: "none", background: "#0A192F", color: "#94a3b8", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}><X size={18} /></button>
+            </div>
+            <NotesTab project={project} onUpdate={onUpdate} />
+          </aside>
+        </>
+      )}
 
       {/* Bottom-sheet pickers — mobile only */}
       {showTabPicker && (
@@ -296,26 +406,30 @@ export default function ProjectDetail({ project, phases, phaseMap, teamRoster, o
               <button onClick={() => setShowTabPicker(false)} style={{ width: 40, height: 40, borderRadius: 8, border: "none", background: "#0A192F", color: "#94a3b8", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}><X size={20} /></button>
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-              {tabs.map(tab => (
-                <button
-                  key={tab.id}
-                  onClick={() => { setDetailTab(tab.id); setShowTabPicker(false); }}
-                  style={{
-                    display: "flex", alignItems: "center", gap: 10,
-                    padding: "12px 12px",
-                    borderRadius: 10,
-                    border: detailTab === tab.id ? "2px solid #69BE28" : "1px solid #334155",
-                    background: detailTab === tab.id ? "#69BE2822" : "#0A192F",
-                    color: detailTab === tab.id ? "#82CC4A" : "#cbd5e1",
-                    cursor: "pointer", fontFamily: "inherit",
-                    fontSize: 13, fontWeight: 600,
-                    minHeight: 48, textAlign: "left",
-                  }}
-                >
-                  <tab.icon size={16} style={{ flexShrink: 0 }} />
-                  <span style={{ flex: 1 }}>{tab.label}</span>
-                </button>
-              ))}
+              {sections.map(sec => {
+                const on = sec.id === currentSection.id;
+                return (
+                  <button
+                    key={sec.id}
+                    onClick={() => { openSection(sec); setShowTabPicker(false); }}
+                    style={{
+                      display: "flex", alignItems: "center", gap: 10,
+                      padding: "12px 12px",
+                      borderRadius: 10,
+                      border: on ? "2px solid #69BE28" : "1px solid #334155",
+                      background: on ? "#69BE2822" : "#0A192F",
+                      color: on ? "#82CC4A" : "#cbd5e1",
+                      cursor: "pointer", fontFamily: "inherit",
+                      fontSize: 13, fontWeight: 600,
+                      minHeight: 48, textAlign: "left",
+                    }}
+                  >
+                    <SectionIcon id={sec.id} size={16} style={{ flexShrink: 0 }} />
+                    <span style={{ flex: 1 }}>{sec.label}</span>
+                    <RailBadge b={badges[sec.id]} />
+                  </button>
+                );
+              })}
             </div>
           </div>
         </>
@@ -748,15 +862,39 @@ function ChangeOrdersTab({ project, onUpdate }) {
 }
 
 /* ── SCOPE ── */
-function ScopeTab({ project, onUpdate }) {
+function ScopeTab({ project, onUpdate, canSeeMoney = true, onOpenTab }) {
   const [ndN, setNdN] = useState(""); const [ndQ, setNdQ] = useState(""); const [ndL, setNdL] = useState("");
   const [ncT, setNcT] = useState(""); const [ncQ, setNcQ] = useState(""); const [ncF, setNcF] = useState(""); const [ncTo, setNcTo] = useState("");
+  // Approved change orders are part of the scope. Shown here read-only for
+  // everyone (no dollar amounts) so techs on a desktop see added work too.
+  const approvedCOs = (project.changeOrders || []).filter(c => c.status === "approved");
   return (<div>
     <div style={{ marginBottom: 24 }}><label style={lS}>Scope Notes</label><textarea rows={Math.min(28, Math.max(4, String(project.scopeNotes || "").split("\n").length + 1))} style={{ ...iS, minHeight: 80, resize: "vertical", lineHeight: 1.5, whiteSpace: "pre-wrap" }} value={project.scopeNotes || ""} onChange={e => onUpdate({ scopeNotes: e.target.value })} placeholder="Describe scope..." /></div>
     <div style={{ marginBottom: 24 }}><div style={{ ...lS, marginBottom: 10 }}>Device Schedule</div>
       {(project.devices || []).map((d, i) => (<div key={i} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, fontSize: 13 }}><span style={{ color: "#94a3b8", minWidth: 30, textAlign: "right" }}>{d.qty}x</span><span style={{ color: "#e2e8f0", flex: 1 }}>{d.name}</span><span style={{ color: "#64748b", fontSize: 11 }}>{d.location}</span><button onClick={() => onUpdate({ devices: project.devices.filter((_, idx) => idx !== i) })} style={{ background: "none", border: "none", color: "#64748b", cursor: "pointer" }}><X size={13} /></button></div>))}
       <div style={{ display: "flex", gap: 6, marginTop: 8 }}><input style={{ ...iS, flex: 0.5 }} placeholder="Qty" value={ndQ} onChange={e => setNdQ(e.target.value)} /><input style={{ ...iS, flex: 2 }} placeholder="Device" value={ndN} onChange={e => setNdN(e.target.value)} /><input style={{ ...iS, flex: 1.5 }} placeholder="Location" value={ndL} onChange={e => setNdL(e.target.value)} /><button onClick={() => { if (!ndN.trim()) return; onUpdate({ devices: [...(project.devices || []), { name: ndN.trim(), qty: ndQ || "1", location: ndL.trim() }] }); setNdN(""); setNdQ(""); setNdL(""); }} style={{ padding: "8px 12px", borderRadius: 8, border: "none", background: "#69BE28", color: "#fff", cursor: "pointer" }}><Plus size={14} /></button></div>
     </div>
+    {approvedCOs.length > 0 && (
+      <div style={{ marginBottom: 24 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+          <div style={{ ...lS, marginBottom: 0 }}>Added by change order ({approvedCOs.length})</div>
+          {canSeeMoney && onOpenTab && <button onClick={() => onOpenTab("changeorders")} style={{ marginLeft: "auto", background: "none", border: "none", color: "#82CC4A", fontSize: 11.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>Manage change orders →</button>}
+        </div>
+        {approvedCOs.map(co => {
+          const hrs = changeOrderTotalHours(co);
+          return (
+            <div key={co.id} style={{ padding: "10px 12px", background: "#0A192F", borderRadius: 8, borderLeft: "3px solid #a78bfa", marginBottom: 6 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 13, fontWeight: 700, color: "#e2e8f0" }}>{co.description}</span>
+                {hrs > 0 && <span style={{ fontSize: 11, fontWeight: 700, color: "#a78bfa" }}>+{hrs}h</span>}
+                {co.date && <span style={{ fontSize: 11, color: "#475569", marginLeft: "auto" }}>{co.date}</span>}
+              </div>
+              {co.scope && <div style={{ fontSize: 12.5, color: "#94a3b8", whiteSpace: "pre-wrap", marginTop: 4, lineHeight: 1.45 }}>{co.scope}</div>}
+            </div>
+          );
+        })}
+      </div>
+    )}
     <div><div style={{ ...lS, marginBottom: 10 }}>Cable Runs</div>
       {(project.cableRuns || []).map((c, i) => (<div key={i} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, fontSize: 13 }}><span style={{ color: "#94a3b8", minWidth: 30, textAlign: "right" }}>{c.qty}x</span><span style={{ color: "#0ea5e9" }}>{c.type}</span><span style={{ color: "#64748b" }}>{c.from} → {c.to}</span><button onClick={() => onUpdate({ cableRuns: project.cableRuns.filter((_, idx) => idx !== i) })} style={{ background: "none", border: "none", color: "#64748b", cursor: "pointer", marginLeft: "auto" }}><X size={13} /></button></div>))}
       <div style={{ display: "flex", gap: 6, marginTop: 8 }}><input style={{ ...iS, flex: 0.5 }} placeholder="Qty" value={ncQ} onChange={e => setNcQ(e.target.value)} /><input style={{ ...iS, flex: 1 }} placeholder="Type" value={ncT} onChange={e => setNcT(e.target.value)} /><input style={{ ...iS, flex: 1 }} placeholder="From" value={ncF} onChange={e => setNcF(e.target.value)} /><input style={{ ...iS, flex: 1 }} placeholder="To" value={ncTo} onChange={e => setNcTo(e.target.value)} /><button onClick={() => { if (!ncT.trim()) return; onUpdate({ cableRuns: [...(project.cableRuns || []), { type: ncT.trim(), qty: ncQ || "1", from: ncF.trim(), to: ncTo.trim() }] }); setNcT(""); setNcQ(""); setNcF(""); setNcTo(""); }} style={{ padding: "8px 12px", borderRadius: 8, border: "none", background: "#69BE28", color: "#fff", cursor: "pointer" }}><Plus size={14} /></button></div>
@@ -845,14 +983,17 @@ function TasksTab({ project, onUpdate, teamRoster, myName }) {
 }
 
 /* ── DAILY LOG ── */
-function DailyLogTab({ project, onUpdate }) {
+function DailyLogTab({ project, onUpdate, log, onWriteLog }) {
   const logs = project.dailyLogs || [];
   const [showRecap, setShowRecap] = useState(false);
   return (<div>
     <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 16, flexWrap: "wrap" }}>
       <div style={{ flex: 1, minWidth: 240, padding: "12px 14px", background: "#0A192F66", borderRadius: 10, border: "1px solid #1A3050" }}>
         <div style={{ fontSize: 13, color: "#94a3b8" }}>Daily logs are submitted from <strong style={{ color: "#82CC4A" }}>Field Mode</strong> or <strong style={{ color: "#82CC4A" }}>My Space → Daily Log</strong>.</div>
+        {log && log.state === "missed" && <div style={{ fontSize: 12, color: "#fca5a5", marginTop: 6 }}>No log for scheduled day{log.missed.length === 1 ? "" : "s"}: {log.missed.map(d => new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })).join(", ")}</div>}
+        {log && log.state === "due" && <div style={{ fontSize: 12, color: "#fcd34d", marginTop: 6 }}>Crew is on the schedule today — no log yet.</div>}
       </div>
+      {onWriteLog && <button onClick={onWriteLog} style={{ display: "flex", alignItems: "center", gap: 7, padding: "12px 18px", borderRadius: 10, border: "1px solid #69BE28", background: "transparent", color: "#82CC4A", fontSize: 13.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}><PencilLine size={15} /> Write a log</button>}
       <button onClick={() => setShowRecap(true)} disabled={logs.length === 0} style={{ display: "flex", alignItems: "center", gap: 7, padding: "12px 18px", borderRadius: 10, border: "none", background: logs.length ? "#69BE28" : "#1A3050", color: logs.length ? "#fff" : "#475569", fontSize: 13.5, fontWeight: 700, cursor: logs.length ? "pointer" : "default", fontFamily: "inherit" }}>📄 Customer Recap</button>
     </div>
     {showRecap && <RecapModal project={project} onClose={() => setShowRecap(false)} />}

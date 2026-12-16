@@ -321,6 +321,7 @@ function Tracker({ user, userRecord }) {
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState(() => (userRecord && userRecord.role === "admin" && typeof window !== "undefined" && window.innerWidth > 900 ? "today" : "dashboard"));
   const [mySpaceTab, setMySpaceTab] = useState("daily");
+  const [logStartProject, setLogStartProject] = useState(null);   // project page → "Write today's log" pre-adds that job
   // tasksSeenAt as it was when the board was opened — drives the NEW tags while you look
   const [taskSeenBaseline, setTaskSeenBaseline] = useState(null);
   const [selectedProject, setSelectedProject] = useState(null);
@@ -1192,7 +1193,7 @@ function Tracker({ user, userRecord }) {
         {/* Page content */}
         <div style={{ flex: 1, overflow: "auto" }}>
           {selectedProject ? (
-            <ProjectDetail perms={perms} project={selectedProject} phases={data.phases} phaseMap={phaseMap} teamRoster={data.teamRoster} schedule={data.schedule || {}} projects={data.projects} onScheduleChange={changeSchedule} myName={myName} onUpdate={u => updateProject(selectedProject.id, u)} onDelete={() => deleteProject(selectedProject.id)} detailTab={detailTab} setDetailTab={setDetailTab} assignTaskToMember={assignTaskToMember} jobRole={jobRole} onChecklistSet={(k, v) => setChecklist(selectedProject.id, k, v)} onPathSet={(path, v) => setProjectPath(selectedProject.id, path, v)} />
+            <ProjectDetail perms={perms} project={selectedProject} phases={data.phases} phaseMap={phaseMap} teamRoster={data.teamRoster} schedule={data.schedule || {}} projects={data.projects} onScheduleChange={changeSchedule} myName={myName} onUpdate={u => updateProject(selectedProject.id, u)} onDelete={() => deleteProject(selectedProject.id)} detailTab={detailTab} setDetailTab={setDetailTab} assignTaskToMember={assignTaskToMember} jobRole={jobRole} onChecklistSet={(k, v) => setChecklist(selectedProject.id, k, v)} onPathSet={(path, v) => setProjectPath(selectedProject.id, path, v)} onWriteLog={pid => { setLogStartProject(pid); navigate("myspace", "dailylog"); }} />
           ) : view === "dashboard" ? (
             <Dashboard perms={perms} teamRoster={data.teamRoster || []} data={data} myName={myName} myUid={user.uid} onSelectProject={p => { setSelectedProject(p); setDetailTab("overview"); }} onNavigate={(v, tab) => { setView(v); if (tab) setMySpaceTab(tab); }} />
           ) : view === "board" ? (
@@ -1225,7 +1226,8 @@ function Tracker({ user, userRecord }) {
           ) : view === "myspace" && mySpaceTab === "dailylog" ? (
             <MyDailyLog dailyLogs={getMyPrivate().dailyLogs || []} projects={data.projects} teamRoster={data.teamRoster} myName={myName} myEmail={user.email} predefinedEmail={data.adminSettings?.predefinedEmail || ""}
               onSubmit={submitDailyLogs}
-              onDeleteLog={logs => saveMyPrivate({ dailyLogs: logs })} />
+              onDeleteLog={logs => saveMyPrivate({ dailyLogs: logs })}
+              startProjectId={logStartProject} onStartUsed={() => setLogStartProject(null)} />
           ) : view === "myspace" && mySpaceTab === "import" && perms.seeEstimating ? (
             <ProjectImport existingProjects={data.projects} isMobile={isMobile} onAddProject={addProject} onUpdateProject={updateProject}
               onOpenProject={pid => { const p = latestData.current.projects.find(x => x.id === pid); if (p) { setSelectedProject(p); setDetailTab("overview"); } }} />
