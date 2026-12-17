@@ -110,7 +110,7 @@ export function computeBriefing({ projects, phases, schedule, teamRoster, myPriv
   const me = (teamRoster || []).find(t => t.name === myName);
   const fieldProjects = [];
   if (me) {
-    scheduleEntries((schedule || {})[today]?.[me.id]).forEach(en => {
+    scheduleEntries((schedule || {})[today]?.[me.name]).forEach(en => {
       if (en.type === "project") {
         const p = active.find(x => x.id === en.id);
         if (p) {

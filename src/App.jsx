@@ -3,6 +3,7 @@ import { Gauge, Sun, Plus, X, Users, Settings, LayoutGrid, Search, ArrowLeft, La
 import { auth, googleProvider, signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithPopup, signInAnonymously, onAuthStateChanged, signOut, updateProfile } from "./firebase.js";
 import DailyTracker from "./DailyTracker.jsx";
 import MyDailyLog from "./MyDailyLog.jsx";
+import TeamSchedule from "./TeamSchedule.jsx";
 import Opportunities from "./Opportunities.jsx";
 import ProjectDetail from "./ProjectDetail.jsx";
 import TimesheetView from "./TimesheetView.jsx";
@@ -1247,7 +1248,7 @@ function Tracker({ user, userRecord }) {
               writeIns={writeInList(data.writeInLogs)} genId={genId}
               onReplaceAll={list => saveMyPrivate({ timesheets: list })} />
           ) : view === "schedule" ? (
-            <ScheduleView schedule={data.schedule || {}} teamRoster={data.teamRoster} projects={data.projects} onUpdate={(s, changedDate) => { applyLocal({ ...latestData.current, schedule: s }); persist(changedDate ? putScheduleDay(changedDate, s[changedDate] || null) : putSection("schedule", s)); }} />
+            <TeamSchedule schedule={data.schedule || {}} teamRoster={data.teamRoster} projects={data.projects} phases={data.phases} onUpdate={(s, changed) => { applyLocal({ ...latestData.current, schedule: s }); const days = changed ? [].concat(changed) : null; persist(days ? Promise.all(days.map(d => putScheduleDay(d, s[d] && Object.keys(s[d]).length ? s[d] : null))) : putSection("schedule", s)); }} />
           ) : view === "team" ? (
             <TeamView teamRoster={data.teamRoster} newTeamName={newTeamName} setNewTeamName={setNewTeamName} newTeamRole={newTeamRole} setNewTeamRole={setNewTeamRole}
               onAdd={() => { if (!newTeamName.trim()) return; const r = [...data.teamRoster, { id: genId(), name: newTeamName.trim(), role: newTeamRole.trim() }]; saveSection("teamRoster", r, { ...latestData.current, teamRoster: r }); setNewTeamName(""); setNewTeamRole(""); }}
@@ -1519,81 +1520,6 @@ function KanbanListView({ projects, phases, orphaned, onSelectProject, onMovePha
             </div>
           </div>
         </>
-      )}
-    </div>
-  );
-}
-
-/* ═══ SCHEDULE VIEW ═══ */
-function ScheduleView({ schedule, teamRoster, projects, onUpdate }) {
-  const [wo, setWo] = useState(0);
-  function getWeekDates(off) { const now = new Date(); const d = now.getDay(); const m = new Date(now); m.setDate(now.getDate() - (d === 0 ? 6 : d - 1) + off * 7); const ds = []; for (let i = 0; i < 7; i++) { const x = new Date(m); x.setDate(m.getDate() + i); ds.push(localIso(x)); } return ds; }
-  // Local calendar days — toISOString() is UTC and rolls to tomorrow after 5pm Pacific,
-  // which put office edits on a different day than Field Mode reads.
-  const dates = getWeekDates(wo); const today = localIso(new Date());
-  const fmt = ds => new Date(ds + "T00:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
-  const iS = { width: "100%", padding: "4px 6px", borderRadius: 6, border: "1px solid #1A3050", background: "#0A192F", color: "#e2e8f0", fontSize: 11, fontFamily: "'DM Sans',sans-serif", outline: "none" };
-  return (<div style={{ padding: "20px 24px" }}>
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-        <button onClick={() => setWo(w => w - 1)} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #1A3050", background: "#0F2444", color: "#94a3b8", cursor: "pointer" }}>←</button>
-        <span style={{ fontSize: 15, fontWeight: 700, color: "#fff", fontFamily: "'Outfit',sans-serif" }}>{fmt(dates[0])} — {fmt(dates[6])}</span>
-        <button onClick={() => setWo(w => w + 1)} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #1A3050", background: "#0F2444", color: "#94a3b8", cursor: "pointer" }}>→</button>
-      </div>
-      <button onClick={() => setWo(0)} style={{ padding: "6px 14px", borderRadius: 8, border: "1px solid #1A3050", background: wo === 0 ? "#69BE28" : "#0F2444", color: wo === 0 ? "#fff" : "#94a3b8", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>This Week</button>
-    </div>
-    {teamRoster.length === 0 ? <div style={{ textAlign: "center", padding: 48, color: "#334155" }}>Add team members first.</div> : (
-      <div style={{ overflowX: "auto" }}><div style={{ display: "grid", gridTemplateColumns: "160px repeat(7, 1fr)", gap: 1, minWidth: 900 }}>
-        <div style={{ padding: "10px 12px", background: "#0F2444", fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Team Member</div>
-        {dates.map(d => <div key={d} style={{ padding: "10px 8px", background: d === today ? "#69BE2822" : "#0F2444", textAlign: "center", fontSize: 11, fontWeight: 600, color: d === today ? "#82CC4A" : "#94a3b8" }}>{fmt(d)}</div>)}
-        {teamRoster.map(member => (<>
-          <div key={`n-${member.id}`} style={{ padding: "10px 12px", background: "#001528", display: "flex", alignItems: "center", gap: 8, borderBottom: "1px solid #1A3050" }}><div style={{ fontSize: 12, fontWeight: 600, color: "#e2e8f0" }}>{member.name}</div></div>
-          {dates.map(d => <div key={`${member.id}-${d}`} style={{ padding: "5px 4px", background: d === today ? "#69BE2808" : "#0A192F", borderBottom: "1px solid #1A3050" }}>
-            <ScheduleCell raw={schedule[d]?.[member.name]} projects={projects}
-              onChange={entries => { const dd = { ...(schedule[d] || {}) }; if (entries.length) dd[member.name] = entries; else delete dd[member.name]; onUpdate({ ...schedule, [d]: dd }, d); }} />
-          </div>)}
-        </>))}
-      </div></div>
-    )}
-  </div>);
-}
-
-/** One member-day cell: stack of assignment chips (projects and free-text
-    write-ins), an add-select, and an inline write-in input. A member can be
-    on multiple jobs a day, or on work the app doesn't track (service calls,
-    shop day, PTO) without forcing a fake project. */
-function ScheduleCell({ raw, projects, onChange }) {
-  const entries = scheduleEntries(raw);
-  const [noteMode, setNoteMode] = useState(false);
-  const [noteText, setNoteText] = useState("");
-  const sS = { width: "100%", padding: "4px 6px", borderRadius: 6, border: "1px dashed #1A3050", background: "transparent", color: "#475569", fontSize: 10.5, fontFamily: "'DM Sans',sans-serif", outline: "none", cursor: "pointer" };
-  function add(entry) { onChange([...entries, entry]); }
-  function removeAt(i) { onChange(entries.filter((_, x) => x !== i)); }
-  function commitNote() { const t = noteText.trim(); if (t) add({ type: "note", text: t }); setNoteText(""); setNoteMode(false); }
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-      {entries.map((e, i) => {
-        const proj = e.type === "project" ? projects.find(p => p.id === e.id) : null;
-        const label = e.type === "project" ? (proj ? `${proj.jobNumber ? "#" + proj.jobNumber + " " : ""}${proj.name}` : "(removed project)") : e.text;
-        const isNote = e.type === "note";
-        return (
-          <div key={i} title={label} style={{ display: "flex", alignItems: "center", gap: 4, padding: "3px 6px", borderRadius: 6, background: isNote ? "#f59e0b14" : "#69BE2814", border: `1px solid ${isNote ? "#f59e0b33" : "#69BE2833"}` }}>
-            <span style={{ flex: 1, fontSize: 10.5, fontWeight: 600, color: isNote ? "#f0a93b" : "#82CC4A", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontStyle: isNote ? "italic" : "normal" }}>{isNote ? "✏ " : ""}{label}</span>
-            <button onClick={() => removeAt(i)} style={{ background: "none", border: "none", color: "#475569", cursor: "pointer", fontSize: 11, padding: 0, lineHeight: 1 }}>×</button>
-          </div>
-        );
-      })}
-      {noteMode ? (
-        <input autoFocus value={noteText} onChange={e => setNoteText(e.target.value)}
-          onKeyDown={e => { if (e.key === "Enter") commitNote(); if (e.key === "Escape") { setNoteText(""); setNoteMode(false); } }}
-          onBlur={commitNote} placeholder="Service call, shop, PTO…"
-          style={{ width: "100%", padding: "4px 6px", borderRadius: 6, border: "1px solid #f59e0b", background: "#0A192F", color: "#f0a93b", fontSize: 10.5, fontFamily: "'DM Sans',sans-serif", outline: "none", boxSizing: "border-box" }} />
-      ) : (
-        <select style={sS} value="" onChange={e => { const v = e.target.value; if (v === "__note") setNoteMode(true); else if (v) add({ type: "project", id: v }); }}>
-          <option value="">{entries.length ? "+ add" : "— Off —"}</option>
-          {projects.map(p => <option key={p.id} value={p.id}>{p.jobNumber ? `#${p.jobNumber} ` : ""}{p.name}</option>)}
-          <option value="__note">✏ Write-in…</option>
-        </select>
       )}
     </div>
   );
