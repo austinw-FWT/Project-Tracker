@@ -523,7 +523,7 @@ export default function GuestMode({ user, userRecord }) {
   return (
     <div style={shell}>{fonts}
       <div style={{ position: "sticky", top: 0, zIndex: 20, background: T.navy, padding: "14px 16px 12px", display: "flex", alignItems: "center", gap: 10 }}>
-        <div style={{ width: 34, height: 34, borderRadius: 9, background: "#4BA53C", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'Outfit',sans-serif", fontWeight: 800, fontSize: 13, color: "#fff" }}>FWT</div>
+        <img src="/fwt-mark-on-dark.png" alt="FWT" style={{ height: 32, width: "auto", display: "block", flexShrink: 0 }} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontFamily: "'Outfit',sans-serif", fontSize: 15, fontWeight: 800, color: "#fff", lineHeight: 1 }}>Guest access</div>
           <div style={{ fontSize: 10.5, color: "#8FA3C2", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{guest.name}{guest.team ? ` · ${guest.team}` : ""}</div>

@@ -969,7 +969,10 @@ export default function FieldMode({ projects, teamRoster, schedule, myName, myLo
         </div>
         <span style={{ color: T.inkFaint }}>›</span>
       </button>
-      <div style={{ fontSize: 11, color: T.inkFaint, textAlign: "center" }}>FWT Workspaces · Field Mode</div>
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "10px 0 4px" }}>
+        <img src={themeKey === "office" ? "/fwt-logo-on-dark.png" : "/fwt-logo-on-light.png"} alt="FAR West Technologies" style={{ width: 170, height: "auto", display: "block" }} />
+        <div style={{ fontSize: 11, color: T.inkFaint }}>FWT Workspaces · Field Mode</div>
+      </div>
     </div>
   );
 
@@ -983,7 +986,7 @@ export default function FieldMode({ projects, teamRoster, schedule, myName, myLo
   return (
     <div style={{ minHeight: "100vh", background: T.bg, fontFamily: "'DM Sans',sans-serif", display: "flex", flexDirection: "column" }}>
       <div style={{ position: "sticky", top: 0, zIndex: 20, background: T.navy, padding: "14px 16px 12px", display: "flex", alignItems: "center", gap: 10 }}>
-        <div style={{ width: 34, height: 34, borderRadius: 9, background: "#4BA53C", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'Outfit',sans-serif", fontWeight: 800, fontSize: 13, color: "#fff" }}>FWT</div>
+        <img src="/fwt-mark-on-dark.png" alt="FWT" style={{ height: 32, width: "auto", display: "block", flexShrink: 0 }} />
         <div style={{ flex: 1 }}>
           <div style={{ fontFamily: "'Outfit',sans-serif", fontSize: 15, fontWeight: 800, color: "#fff", lineHeight: 1 }}>Field Mode</div>
           <div style={{ fontSize: 10.5, color: "#8FA3C2", marginTop: 2 }}>FWT Workspaces</div>
