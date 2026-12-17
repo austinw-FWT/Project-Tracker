@@ -1440,8 +1440,7 @@ function RecapModal({ project, onClose }) {
 <div style="max-width:760px;margin:0 auto;background:#ffffff;">
   <div style="background:${N};padding:26px 34px;">
     <table style="width:100%;border-collapse:collapse;"><tr>
-      <td><div style="display:inline-block;background:${G};color:#fff;font-weight:800;font-size:15px;padding:9px 13px;border-radius:8px;letter-spacing:0.5px;">FWT</div>
-          <span style="color:#fff;font-size:15px;font-weight:700;margin-left:12px;">Far West Technologies</span></td>
+      <td><img src="${window.location.origin}/fwt-logo-on-dark.png" alt="FAR West Technologies" width="150" style="display:block;width:150px;height:auto;border:0;color:#fff;font-size:15px;font-weight:700;"></td>
       <td style="text-align:right;color:#9fb1cc;font-size:12px;">Weekly Progress Update<br>${range}</td>
     </tr></table>
   </div>
@@ -1457,7 +1456,7 @@ function RecapModal({ project, onClose }) {
   </div>
   <div style="background:${N};padding:18px 34px;margin-top:10px;">
     <div style="color:#9fb1cc;font-size:12px;">Questions about this update? Contact your FWT project manager any time.<br>
-    <span style="color:#fff;font-weight:600;">Far West Technologies</span> · Low Voltage Security &amp; Structured Cabling</div>
+    <span style="color:#fff;font-weight:600;">FAR West Technologies</span> · Low Voltage Security &amp; Structured Cabling</div>
   </div>
 </div></body></html>`;
   }

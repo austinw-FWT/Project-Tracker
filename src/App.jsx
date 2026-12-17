@@ -228,7 +228,7 @@ function GuestProblemScreen({ user, problem }) {
 function LoadingScreen({ text }) {
   return (<div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100vh", background: "#0A192F", color: "#94a3b8", fontFamily: "'DM Sans',sans-serif" }}>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet" />
-    <div style={{ textAlign: "center" }}><img src="/FWT_LOGO_FULL.png" alt="FWT" style={{ width: 60, height: 60, objectFit: "contain", marginBottom: 12 }} onError={e => { e.target.style.display = "none"; }} /><div>{text}</div></div>
+    <div style={{ textAlign: "center" }}><img src="/fwt-logo-on-dark.png" alt="FAR West Technologies" style={{ width: 160, height: "auto", display: "block", margin: "0 auto 14px" }} /><div>{text}</div></div>
   </div>);
 }
 
@@ -271,10 +271,10 @@ function LoginScreen() {
       <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet" />
       <div style={{ width: "100%", maxWidth: 400 }}>
         <div style={{ textAlign: "center", marginBottom: 32 }}>
-          <img src="/FWT_LOGO_FULL.png" alt="Far West Technologies" style={{ width: 120, height: 120, objectFit: "contain", marginBottom: 16 }} onError={e => { e.target.style.display = "none"; }} />
+          <img src="/fwt-logo-on-dark.png" alt="FAR West Technologies" style={{ width: 240, maxWidth: "80%", height: "auto", display: "block", margin: "0 auto 18px" }} />
           <div style={{ height: 3, width: 60, background: "#69BE28", borderRadius: 2, margin: "0 auto 14px" }} />
           <h1 style={{ fontSize: 26, fontWeight: 800, color: "#fff", fontFamily: "'Outfit',sans-serif", margin: "0 0 4px", letterSpacing: "0.02em" }}>FWT Workspaces</h1>
-          <p style={{ fontSize: 13, color: "#A5ACAF", margin: 0 }}>Far West Technologies Project Management</p>
+          <p style={{ fontSize: 13, color: "#A5ACAF", margin: 0 }}>FAR West Technologies Project Management</p>
         </div>
         {(captureGuestFromUrl() || peekPendingGuest()) && (
           <div style={{ background: "#69BE2814", border: "1px solid #69BE2855", borderRadius: 12, padding: "12px 16px", marginBottom: 14, fontSize: 13, color: "#c7e9b0", lineHeight: 1.55 }}>
@@ -1013,9 +1013,9 @@ function Tracker({ user, userRecord }) {
       {/* Logo */}
       <div style={{ padding: "16px 16px 14px", borderBottom: "1px solid #1A3050", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <img src="/FWT_LOGO_FULL.png" alt="FWT" style={{ width: 36, height: 36, objectFit: "contain", borderRadius: 4 }} onError={e => { e.target.style.display = "none"; }} />
           <div>
-            <div style={{ fontFamily: "'Outfit',sans-serif", fontSize: 16, fontWeight: 800, color: "#fff" }}>FWT Workspaces</div>
+            <img src="/fwt-logo-on-dark.png" alt="FAR West Technologies" style={{ width: 132, height: "auto", display: "block", marginBottom: 8 }} />
+            <div style={{ fontFamily: "'Outfit',sans-serif", fontSize: 14, fontWeight: 800, color: "#fff", letterSpacing: "0.02em" }}>Workspaces</div>
             <div style={{ fontSize: 10, color: "#64748b" }}>Project Management</div>
           </div>
         </div>
