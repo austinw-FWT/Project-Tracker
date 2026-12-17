@@ -6,7 +6,8 @@
  * One entry per day + job + phase.
  *
  * FWT overtime rule: overtime starts after 40 hours WORKED in the week
- * (Monday–Sunday). Holiday, PTO, vacation and sick hours are paid straight
+ * (FWT pay week: Sunday–Saturday, week ending Saturday, matching the
+ * timesheet). Holiday, PTO, vacation and sick hours are paid straight
  * time and do NOT count toward the 40 — a week with a holiday and 40 worked
  * hours is 48 hours, all straight pay. No daily overtime.
  * Worked hours are counted in date order: the hours that push the week past
@@ -24,16 +25,22 @@ export function isTimeOff(e) {
   return TIME_OFF.test(e.jobName || "") || TIME_OFF.test(e.department || "");
 }
 
-/** Monday of the week containing `dateIso` (local), as YYYY-MM-DD. */
+/** Sunday that starts the pay week containing `dateIso` (local), as YYYY-MM-DD. */
 export function weekStart(dateIso) {
   const d = new Date(dateIso + "T12:00:00");
-  const day = d.getDay();
-  d.setDate(d.getDate() - (day === 0 ? 6 : day - 1));
+  d.setDate(d.getDate() - d.getDay());
+  return iso(d);
+}
+/** Saturday that ends the pay week starting on `sunIso` (the timesheet's "Week Ending Date"). */
+export function weekEnding(sunIso) {
+  const d = new Date(sunIso + "T12:00:00");
+  d.setDate(d.getDate() + 6);
   return iso(d);
 }
 function iso(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
-export function weekDates(monIso) {
-  const d = new Date(monIso + "T12:00:00");
+/** The 7 dates of the pay week, Sunday first. */
+export function weekDates(startIso) {
+  const d = new Date(startIso + "T12:00:00");
   return Array.from({ length: 7 }, (_, i) => { const x = new Date(d); x.setDate(d.getDate() + i); return iso(x); });
 }
 
@@ -45,8 +52,8 @@ const sameName = (a, b) => String(a || "").trim().toLowerCase() === String(b || 
  * @param projects  app projects (dailyLogs as arrays)
  * @param writeIns  write-in logs (array)
  */
-export function logLinesForWeek(name, projects, writeIns, monIso) {
-  const days = new Set(weekDates(monIso));
+export function logLinesForWeek(name, projects, writeIns, startIso) {
+  const days = new Set(weekDates(startIso));
   const acc = new Map();
   const add = (date, key, base, category, hours, logId) => {
     const k = `${date}|${key}|${category || ""}`;
@@ -116,14 +123,14 @@ const DEFAULT_DEPT = "Low Voltage";
  * @returns { week: entries for that week after filling, others: entries
  *   outside the week (untouched), added, skipped, totals }
  */
-export function planWeekFill({ timesheets, name, projects, writeIns, monIso, genId, nowIso }) {
-  const days = new Set(weekDates(monIso));
+export function planWeekFill({ timesheets, name, projects, writeIns, startIso, genId, nowIso }) {
+  const days = new Set(weekDates(startIso));
   const all = timesheets || [];
   const others = all.filter(e => !days.has(e.date));
   // Hand-typed entries; one that an earlier fill split at the 40-hour line
   // ("x" + "x-ot") is joined back so the rule is applied fresh
   const manual = rejoinSplits(all.filter(e => days.has(e.date) && e.source !== "logs"));
-  const lines = logLinesForWeek(name, projects, writeIns, monIso);
+  const lines = logLinesForWeek(name, projects, writeIns, startIso);
 
   const jobKey = e => (e.projectId ? `p:${e.projectId}` : `n:${String(e.jobNumber || "").trim().toLowerCase() || String(e.jobName || "").trim().toLowerCase()}`);
   const matches = (m, l) => m.date === l.date && (
@@ -173,8 +180,8 @@ function rejoinSplits(list) {
 }
 
 /** Per-day comparison for the week: hours in logs vs on the timesheet. */
-export function dayCompare(timesheetWeek, logLines, monIso) {
-  return weekDates(monIso).map(date => {
+export function dayCompare(timesheetWeek, logLines, startIso) {
+  return weekDates(startIso).map(date => {
     const logged = r1(logLines.filter(l => l.date === date).reduce((s, l) => s + l.hours, 0));
     const onSheet = r1(timesheetWeek.filter(e => e.date === date && !isTimeOff(e)).reduce((s, e) => s + (parseFloat(e.hours) || 0), 0));
     return { date, logged, onSheet, diff: r1(onSheet - logged) };

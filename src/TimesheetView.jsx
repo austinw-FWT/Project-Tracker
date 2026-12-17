@@ -3,7 +3,7 @@ import { Plus, X, Clock, Users, Send, ChevronDown, ChevronUp, Download } from "l
 import JSZip from "jszip";
 import { LABOR_PHASES } from "./App.jsx";
 import { openOutlookCompose } from "./emailHelper.js";
-import { planWeekFill, logLinesForWeek, dayCompare, weekStart as monOf, OT_THRESHOLD } from "./timesheetFill.js";
+import { planWeekFill, logLinesForWeek, dayCompare, weekStart as monOf, weekEnding, OT_THRESHOLD } from "./timesheetFill.js";
 
 
 const DEPARTMENTS = ["Brandon", "Justin", "Service", "Steve", "Tim", "Todd", "Overhead", "Tech Staffing"];
@@ -22,29 +22,32 @@ async function getAdminEmails() {
 }
 
 // ── Timesheet template fill ─────────────────────────────────────────────
-// Loads the embedded GENERAL_TimeSheet_5_1_26.xlsm template, fills in the
-// employee's hours for the chosen week, and triggers a download.
+// Loads the embedded GENERAL_TimeSheet_7.1.26 (R1) template, fills in the
+// employee's hours for the chosen pay week, and triggers a download.
 //
 // Template layout (rows are 1-indexed):
 //   B3: employee name, G4: week-ending date (Saturday)
 //   Day cols: E=Sun, F=Mon, G=Tue, H=Wed, I=Thu, J=Fri, K=Sat
 //   Sub-table cols: A=Job Name, B=Job #, C=Department, D=Notes
 //   Hour-type sections (rows are job entries within each section):
-//     REGULAR    rows 9–17  (Q = row sum)
-//     NIGHT      rows 19–23 (P = row sum) — not currently tracked, left empty
-//     OT         rows 25–28 (O = row sum)
-//     PW         rows 30–35 (N = row sum)
-//     PW_OT      rows 37–42 (M = row sum)
-//     MISC       rows 44–46 (L = row sum)
-//   Totals row 47.
+//     REGULAR    rows 9–15  (Q = row sum)
+//     NIGHT      rows 17–20 (P = row sum) — not currently tracked, left empty
+//     OT         rows 22–25 (O = row sum)
+//     PW         rows 27–31 (N = row sum)
+//     PW_OT      rows 33–36 (M = row sum)
+//     MISC       rows 38–40 (L = row sum)
+//   Section header rows 16, 21, 26, 32, 37 (labels) — never written.
+//   Totals row 41 (formulas) — never written.
 
 const SECTION_RANGES = {
-  REG:   { start: 9,  end: 17 },
-  OT:    { start: 25, end: 28 },
-  PW:    { start: 30, end: 35 },
-  PW_OT: { start: 37, end: 42 },
-  MISC:  { start: 44, end: 46 },
+  REG:   { start: 9,  end: 15 },
+  OT:    { start: 22, end: 25 },
+  PW:    { start: 27, end: 31 },
+  PW_OT: { start: 33, end: 36 },
+  MISC:  { start: 38, end: 40 },
 };
+const HEADER_ROWS = new Set([16, 21, 26, 32, 37]);
+const FIRST_DATA_ROW = 9, LAST_DATA_ROW = 40;
 
 // Categorize an entry into a template section
 function categorizeEntry(e) {
@@ -107,30 +110,22 @@ function b64ToArrayBuffer(b64) {
   return bytes.buffer;
 }
 
-// Calculate the Saturday that ends a given week (matches the app's gWK convention,
-// which buckets on the Monday of the week, but the template wants the Saturday).
-function saturdayOfWeek(weekStartIso) {
-  // weekStartIso is the Monday (per gWK). Saturday = Monday + 5 days.
-  const d = new Date(weekStartIso + "T00:00:00");
-  d.setDate(d.getDate() + 5);
-  return d.toISOString().split("T")[0];
-}
-
-// Build a YYYY-MM-DD → column letter map (Sun=E .. Sat=K)
+// Build a YYYY-MM-DD → column letter map (Sun=E .. Sat=K) for the pay week
+// ending on `saturdayIso`. Dates are built in local time so the map can't
+// drift a day in any time zone.
 function buildDayColumnMap(saturdayIso) {
-  const sat = new Date(saturdayIso + "T00:00:00");
-  const map = {};
   const cols = ["E", "F", "G", "H", "I", "J", "K"];
+  const map = {};
   for (let i = 0; i < 7; i++) {
-    const d = new Date(sat);
-    d.setDate(sat.getDate() - (6 - i));
-    map[d.toISOString().split("T")[0]] = cols[i];
+    const d = new Date(saturdayIso + "T12:00:00");
+    d.setDate(d.getDate() - (6 - i));
+    map[localDay(d)] = cols[i];
   }
   return map;
 }
 
 async function fillTimesheetTemplate({ employeeName, weekStartIso, entries }) {
-  const saturday = saturdayOfWeek(weekStartIso);
+  const saturday = weekEnding(weekStartIso);
   const dayCol = buildDayColumnMap(saturday);
 
   // Group entries by (section, jobName, jobNumber, department) and accumulate hours per day
@@ -175,10 +170,10 @@ async function fillTimesheetTemplate({ employeeName, weekStartIso, entries }) {
   xml = replaceCellInXml(xml, "B3", employeeName || "", "string");
   xml = replaceCellInXml(xml, "G4", excelSerialDate(saturday), "date");
 
-  // Clear all data rows first (rows 9-46) — write empty A-D and 0 for E-K
-  for (let r = 9; r <= 46; r++) {
-    // Skip section header rows (18, 24, 29, 36, 43) — those have merged labels
-    if (r === 18 || r === 24 || r === 29 || r === 36 || r === 43) continue;
+  // Clear all data rows first — empty A-D and E-K. Header rows and the
+  // totals row are left alone.
+  for (let r = FIRST_DATA_ROW; r <= LAST_DATA_ROW; r++) {
+    if (HEADER_ROWS.has(r)) continue;
     ["A", "B", "C", "D"].forEach(c => { xml = replaceCellInXml(xml, `${c}${r}`, "", "string"); });
     ["E", "F", "G", "H", "I", "J", "K"].forEach(c => { xml = replaceCellInXml(xml, `${c}${r}`, "", "string"); });
   }
@@ -250,7 +245,7 @@ export default function TimesheetView({ timesheets, projects, myName, myEmail, p
   const [jobName, setJobName] = useState("");
   const [jobNumber, setJobNumber] = useState("");
   const [department, setDepartment] = useState("Low Voltage");
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(localDay(new Date()));
   const [hours, setHours] = useState("");
   const [category, setCategory] = useState(LABOR_PHASES[0]?.id || "");
   const [hoursType, setHoursType] = useState("regular");
@@ -271,7 +266,7 @@ export default function TimesheetView({ timesheets, projects, myName, myEmail, p
       });
       if (!blob) return null;
       const safeName = (myName || "Employee").replace(/[^a-zA-Z0-9]+/g, "_");
-      const sat = (() => { const d = new Date(filterWeek + "T00:00:00"); d.setDate(d.getDate() + 5); return d.toISOString().split("T")[0]; })();
+      const sat = weekEnding(filterWeek);
       const filename = `FWT_Timesheet_${safeName}_WE_${sat}.xlsm`;
       downloadBlob(blob, filename);
       return filename;
@@ -295,7 +290,7 @@ export default function TimesheetView({ timesheets, projects, myName, myEmail, p
     const getCatName = id => (LABOR_PHASES.find(l => l.id === id)?.name) || id || "—";
     const body = [
       `Timesheet submitted by ${myName}`,
-      `Week of ${filterWeek}`,
+      `Week ending ${weekEnding(filterWeek)}`,
       `Total: ${(totalReg + totalOT).toFixed(1)}h (Regular ${totalReg.toFixed(1)}h / OT ${totalOT.toFixed(1)}h)`,
       "",
       `📎 Filled timesheet file (${filename}) was downloaded — please attach it to this email before sending.`,
@@ -314,7 +309,7 @@ export default function TimesheetView({ timesheets, projects, myName, myEmail, p
     openOutlookCompose({
       to: recipients.join(","),
       cc: myEmail || "",
-      subject: `FWT Timesheet — ${myName} — Week of ${filterWeek}`,
+      subject: `FWT Timesheet — ${myName} — Week ending ${weekEnding(filterWeek)}`,
       body,
     });
   }
@@ -333,12 +328,8 @@ export default function TimesheetView({ timesheets, projects, myName, myEmail, p
   };
   const lS = { fontSize: 11, fontWeight: 600, color: "#64748b", marginBottom: 4, display: "block", textTransform: "uppercase", letterSpacing: "0.05em" };
 
-  function gWK(ds) {
-    const d = new Date(ds + "T00:00:00");
-    const day = d.getDay();
-    const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-    return new Date(d.setDate(diff)).toISOString().split("T")[0];
-  }
+  // Pay week (Sunday–Saturday), keyed by its Sunday
+  const gWK = monOf;
 
   function handleAdd() {
     if (!hours || !date) return;
@@ -489,7 +480,7 @@ export default function TimesheetView({ timesheets, projects, myName, myEmail, p
               onChange={e => setFilterWeek(e.target.value)}
             >
               <option value="all">All Weeks</option>
-              {weeks.map(w => <option key={w} value={w}>Week of {w}</option>)}
+              {weeks.map(w => <option key={w} value={w}>Week ending {weekEnding(w)}</option>)}
             </select>
             <div style={{ display: "flex", gap: isMobile ? 12 : 16, marginLeft: "auto", alignItems: "center" }}>
               <div style={{ textAlign: "center" }}>
@@ -566,7 +557,7 @@ export default function TimesheetView({ timesheets, projects, myName, myEmail, p
             </select>
             <select style={{ ...iS, flex: 1, minWidth: 140 }} value={filterWeek} onChange={e => setFilterWeek(e.target.value)}>
               <option value="all">All Weeks</option>
-              {teamWeeks.map(w => <option key={w} value={w}>Week of {w}</option>)}
+              {teamWeeks.map(w => <option key={w} value={w}>Week ending {weekEnding(w)}</option>)}
             </select>
             <div style={{ padding: "10px 16px", background: "#0F2444", borderRadius: 8, border: "1px solid #1A3050", display: "flex", alignItems: "center" }}>
               <span style={{ fontSize: 15, fontWeight: 700, color: "#fff", fontFamily: "'Outfit',sans-serif" }}>
@@ -607,21 +598,49 @@ export default function TimesheetView({ timesheets, projects, myName, myEmail, p
 
 /* ── Fill a week from my daily logs ─────────────────────────────
    The hours foremen already logged for me, by day, job and phase, become
-   timesheet lines. Overtime after 40 WORKED hours in the week (holiday/PTO
-   don't count toward 40). Prevailing wage comes from the job (PIF). */
+   timesheet lines. Overtime after 40 WORKED hours in the pay week
+   (Sunday–Saturday; holiday/PTO don't count toward 40). Prevailing wage
+   comes from the job (PIF).
+   "Fill & download timesheet" does it all in one tap: adds the logged hours,
+   then downloads the filled FWT 7.1.26 template for that week. */
 function FillFromLogs({ timesheets, projects, writeIns, myName, isMobile, genId, onSave, onShowWeek }) {
-  const thisMon = monOf(localDay(new Date()));
+  const todayIso = localDay(new Date());
+  const thisMon = monOf(todayIso);
   const weeks = [0, 1, 2, 3].map(n => { const d = new Date(thisMon + "T12:00:00"); d.setDate(d.getDate() - 7 * n); return localDay(d); });
-  const [week, setWeek] = useState(thisMon);
+  // Timesheets are due Monday before 6am, so on Sunday/Monday default to
+  // the week that just ended Saturday.
+  const dow = new Date(todayIso + "T12:00:00").getDay();
+  const [week, setWeek] = useState(dow <= 1 ? weeks[1] : thisMon);
+  const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState("");
   const lines = logLinesForWeek(myName, projects, writeIns, week);
-  const plan = planWeekFill({ timesheets, name: myName, projects, writeIns, monIso: week, genId: genId || (() => Math.random().toString(36).slice(2)), nowIso: new Date().toISOString() });
+  const plan = planWeekFill({ timesheets, name: myName, projects, writeIns, startIso: week, genId: genId || (() => Math.random().toString(36).slice(2)), nowIso: new Date().toISOString() });
   const currentWeek = (timesheets || []).filter(e => monOf(e.date) === week);
   const compare = dayCompare(currentWeek, lines, week);
   const mismatch = compare.filter(d => Math.abs(d.diff) > 0.01 && (d.logged || d.onSheet));
   const wd = ds => new Date(ds + "T12:00:00").toLocaleDateString("en-US", { weekday: "short" });
-  const label = w => w === thisMon ? "This week" : `Week of ${new Date(w + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+  const endLabel = w => new Date(weekEnding(w) + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const label = w => w === thisMon ? `This week (ending ${endLabel(w)})` : w === weeks[1] ? `Last week (ending ${endLabel(w)})` : `Week ending ${endLabel(w)}`;
+  const nothingAtAll = !plan.week.length;
+
+  async function fillAndDownload() {
+    if (nothingAtAll || busy) return;
+    setBusy(true);
+    try {
+      if (plan.added.length) { onSave([...plan.others, ...plan.week]); }
+      const blob = await fillTimesheetTemplate({ employeeName: myName, weekStartIso: week, entries: plan.week });
+      if (!blob) return;
+      const safeName = (myName || "Employee").replace(/[^a-zA-Z0-9]+/g, "_");
+      const filename = `FWT_Timesheet_${safeName}_WE_${weekEnding(week)}.xlsm`;
+      downloadBlob(blob, filename);
+      setSaved(`${plan.added.length ? `Added ${plan.added.length} line${plan.added.length > 1 ? "s" : ""} and downloaded` : "Downloaded"} ${filename}.`);
+      onShowWeek && onShowWeek(week);
+    } catch (err) {
+      console.error("Fill & download failed:", err);
+      alert("Could not build the timesheet: " + err.message);
+    } finally { setBusy(false); }
+  }
   const nothing = !plan.added.length;
   const card = { background: "#0F2444", border: "1px solid #1A3050", borderRadius: 12, padding: isMobile ? 14 : 16, marginBottom: 16 };
   return (
@@ -675,7 +694,11 @@ function FillFromLogs({ timesheets, projects, writeIns, myName, isMobile, genId,
           {nothing ? "Nothing new to add" : `Add ${plan.totals.fromLogs}h from logs`}
         </button>
       </div>
-      {saved && <div style={{ fontSize: 12, color: "#82CC4A", marginTop: 6 }}>✓ {saved} Check it below, then download or email as usual.</div>}
+      <button disabled={nothingAtAll || busy} onClick={fillAndDownload}
+        style={{ width: "100%", marginTop: 10, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, padding: isMobile ? "14px 16px" : "11px 16px", minHeight: isMobile ? 48 : "auto", borderRadius: 10, border: "none", background: nothingAtAll ? "#1A3050" : "#4BA53C", color: nothingAtAll ? "#475569" : "#fff", fontSize: 14.5, fontWeight: 800, cursor: nothingAtAll || busy ? "default" : "pointer", fontFamily: "inherit" }}>
+        <Download size={16} /> {busy ? "Building timesheet…" : nothingAtAll ? "No hours this week yet" : `Fill & download timesheet (week ending ${endLabel(week)})`}
+      </button>
+      {saved && <div style={{ fontSize: 12, color: "#82CC4A", marginTop: 6 }}>✓ {saved} Check it below, or email it from there.</div>}
     </div>
   );
 }
