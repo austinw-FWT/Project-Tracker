@@ -83,7 +83,7 @@ export const RELOCATE_COLOR = "#EA580C";
 export const PEN_COLORS = ["#DC2626", "#2563EB", "#16A34A", "#EA580C", "#111827"];
 
 export const MARK_LABEL = {
-  path: "Cable pathway", pen: "Freehand", stamp: "Device", move: "Relocation",
+  path: "Cable pathway", drop: "Device drop", pen: "Freehand", stamp: "Device", move: "Relocation",
   cloud: "Cloud", text: "Note", photo: "Photo pin",
 };
 
@@ -201,7 +201,7 @@ export const approxTextWidth = (text, size, bold) => String(text || "").length *
  *   { k: "circle", c, r, stroke, fill, width, dash }
  *   { k: "text", at, text, size, color, bold, anchor: "middle"|"start", bg, bgStroke }
  */
-export function markShapes(m, w, h) {
+export function markShapes(m, w, h, ctx = {}) {
   const P = ([x, y]) => [x * w, y * h];
   const u = w / 1000;                              // one "unit" = 0.1% of sheet width
   const out = [];
@@ -219,14 +219,35 @@ export function markShapes(m, w, h) {
       const ct = CABLE[m.cable] || CABLE.other;
       const pts = (m.pts || []).map(P);
       out.push({ k: "poly", pts, stroke: ct.color, width: 2.6 * u, dash: ct.dash ? [9 * u, 5 * u] : null });
-      pts.forEach((p, i) => { if (i === 0 || i === pts.length - 1) out.push({ k: "circle", c: p, r: 2.6 * u, fill: ct.color, stroke: null, width: 0 }); });
+      const headIdx = m.head === 0 ? 0 : pts.length - 1;
+      pts.forEach((p, i) => {
+        if (i !== 0 && i !== pts.length - 1) return;
+        if (m.head != null && i === headIdx && pts.length > 1) {
+          // headend end: a square cap so you can see which way the run goes home
+          const q = 4.2 * u;
+          out.push({ k: "poly", pts: [[p[0] - q, p[1] - q], [p[0] + q, p[1] - q], [p[0] + q, p[1] + q], [p[0] - q, p[1] + q]], closed: true, fill: ct.color, stroke: "#FFFFFF", width: 0.8 * u });
+        } else out.push({ k: "circle", c: p, r: 2.6 * u, fill: ct.color, stroke: null, width: 0 });
+      });
       if (pts.length > 1) {
         // label at the middle of the longest leg
         let best = 0, bi = 0;
         for (let i = 0; i < pts.length - 1; i++) { const d = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]); if (d > best) { best = d; bi = i; } }
         const mid = [(pts[bi][0] + pts[bi + 1][0]) / 2, (pts[bi][1] + pts[bi + 1][1]) / 2];
-        const txt = [ct.label, m.text].filter(Boolean).join(" · ");
+        const n = ctx.drops?.[m.id] || 0;
+        const txt = [n ? `${ct.label} ×${n + 1}` : ct.label, m.text].filter(Boolean).join(" · ");
         out.push({ k: "text", at: [mid[0], mid[1] - 4 * u], text: txt, size: 7.4 * u, color: ct.color, bold: true, anchor: "middle", bg: "#FFFFFF" });
+      }
+      break;
+    }
+    case "drop": {
+      // one device's cable from the device to where it joins a trunk pathway
+      const ct = CABLE[m.cable] || CABLE.other;
+      const [dev, j] = [P(m.pts[0]), P(m.pts[1] || m.pts[0])];
+      out.push({ k: "poly", pts: [dev, j], stroke: ct.color, width: 2 * u, dash: ct.dash ? [7 * u, 4 * u] : null });
+      out.push({ k: "circle", c: j, r: 2.4 * u, fill: "#FFFFFF", stroke: ct.color, width: 1.4 * u });
+      if (!m.deviceMarkId) {
+        out.push({ k: "circle", c: dev, r: 3.4 * u, fill: ct.color, stroke: "#FFFFFF", width: 0.8 * u });
+        if (m.text) out.push({ k: "text", at: [dev[0], dev[1] - 6.5 * u], text: m.text, size: 7.2 * u, color: ct.color, bold: true, anchor: "middle", bg: "#FFFFFF" });
       }
       break;
     }
@@ -312,6 +333,48 @@ export function markCenter(m) {
   if (!pts.length) return [0.5, 0.5];
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
   return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+}
+
+/* ── trunk lines ──────────────────────────────────────────────
+   A pathway can carry several devices. The first device sits at the far
+   end; each extra device is a "drop" mark: a short line from the device to
+   the nearest point on the trunk. A device's run home = its drop + the
+   trunk from the join point to the headend end (m.head: 0 first, 1 last). */
+
+/** Nearest point on a polyline (any units). → { pt, seg } */
+export function nearestOnPolyline(pts, p) {
+  let best = { d: Infinity, pt: pts[0], seg: 0 };
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], dx = b[0] - a[0], dy = b[1] - a[1];
+    const t = dx || dy ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy))) : 0;
+    const q = [a[0] + dx * t, a[1] + dy * t];
+    const d = Math.hypot(p[0] - q[0], p[1] - q[1]);
+    if (d < best.d) best = { d, pt: q, seg: i };
+  }
+  return best;
+}
+
+/** Normalized polyline of one device's whole run back to the headend. */
+export function runPolyline(mark, marks) {
+  if (mark.type === "path") return mark.pts || [];
+  const drop = mark.type === "drop" ? mark : marks.find(x => x.type === "drop" && x.deviceMarkId === mark.id);
+  if (!drop) {
+    const trunk = mark.type === "stamp" && marks.find(x => x.type === "path" && x.originMarkId === mark.id);
+    return trunk ? trunk.pts || [] : null;
+  }
+  const trunk = marks.find(x => x.id === drop.trunkId);
+  if (!trunk) return drop.pts;
+  const tp = trunk.pts || [];
+  const seg = Math.max(0, Math.min(tp.length - 2, drop.seg || 0));
+  const home = trunk.head === 0 ? tp.slice(0, seg + 1).reverse() : tp.slice(seg + 1);
+  return [drop.pts[0], drop.pts[1], ...home];
+}
+
+/** { trunkId: number of drops } for a sheet's marks. */
+export function dropCounts(marks) {
+  const out = {};
+  marks.forEach(m => { if (m.type === "drop" && m.trunkId) out[m.trunkId] = (out[m.trunkId] || 0) + 1; });
+  return out;
 }
 
 /** "CAM-12" → "CAM-13"; leaves tags without a trailing number alone. */
@@ -538,11 +601,16 @@ export function carryForward(project, oldSet, newSheets) {
   oldSheets.forEach(os => {
     const target = byLabel.get(String(os.label || "").toUpperCase()) || byIdx.get(os.index);
     if (!target) return;
-    marksForSheet(project, os.id, []).forEach(m => {
-      if (m.status === "rejected") return;
-      const id = genId();
+    const keep = marksForSheet(project, os.id, []).filter(m => m.status !== "rejected");
+    const newId = new Map(keep.map(m => [m.id, genId()]));
+    keep.forEach(m => {
+      const id = newId.get(m.id);
       const { _unsent, ...clean } = m;
-      (out[target.id] = out[target.id] || {})[id] = { ...clean, id, carriedFrom: `${oldSet.rev || oldSet.name}:${os.label}` };
+      const links = {};
+      if (clean.trunkId) links.trunkId = newId.get(clean.trunkId) || null;
+      if (clean.deviceMarkId) links.deviceMarkId = newId.get(clean.deviceMarkId) || null;
+      if (clean.originMarkId) links.originMarkId = newId.get(clean.originMarkId) || null;
+      (out[target.id] = out[target.id] || {})[id] = { ...clean, ...links, id, sheetId: target.id, carriedFrom: `${oldSet.rev || oldSet.name}:${os.label}` };
       count++;
     });
   });
@@ -556,7 +624,7 @@ const hex = c => {
   const n = parseInt(v.length === 3 ? v.split("").map(x => x + x).join("") : v, 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 };
-const winAnsi = s => String(s || "").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/·/g, "-").replace(/[^\x20-\x7E]/g, "");
+const winAnsi = s => String(s || "").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/·/g, "-").replace(/×/g, "x").replace(/[^\x20-\x7E]/g, "");
 
 function invert(tf) {
   const [a, b, c, d, e, f] = tf;
@@ -613,8 +681,9 @@ export async function exportRedlinePdf(pdfBytes, set, marksBySheet, stamp) {
       page.drawText(t, { x: q[0], y: q[1], size, font: f, color: C(color), rotate: degrees(ang) });
     };
 
+    const ctx = { drops: dropCounts(marks) };
     marks.forEach(m => {
-      markShapes(m, w, h).forEach(s => {
+      markShapes(m, w, h, ctx).forEach(s => {
         if (s.k === "poly") {
           if (s.pts.length < 2) return;
           page.drawSvgPath(pathOf(s.pts, s.closed), {

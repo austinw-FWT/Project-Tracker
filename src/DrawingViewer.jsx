@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo, useCallback, memo } from "react";
 import { Hand, Route, PlusCircle, Move, Pencil, Cloud, Type, Camera, Undo2, Check, X, ZoomIn, ZoomOut, Maximize, ChevronLeft, ChevronRight, Trash2, CheckCircle2, XCircle, SlidersHorizontal, CloudOff, Layers } from "lucide-react";
 import {
   CABLE_TYPES, DEVICES, ACTIONS, ACTION, PEN_COLORS, MARK_LABEL, STATUS, RELOCATE_COLOR, CABLE, DEVICE,
-  sheetsOf, marksForSheet, markShapes, markDistance, markCenter, approxTextWidth, simplify, roundPt, nextTag,
+  sheetsOf, marksForSheet, markShapes, markDistance, markCenter, nearestOnPolyline, runPolyline, dropCounts, approxTextWidth, simplify, roundPt, nextTag,
   writeDrawing, useDrawingOutbox, uploadPinPhoto, whoAmI, canDeleteMark, genId, fmtWhen, cacheSetForOffline,
 } from "./drawings.js";
 
@@ -38,7 +38,8 @@ const TOOLS = [
 
 const TOOL_HINT = {
   hand: "Drag to move · pinch to zoom · tap a redline to open it",
-  path: "Tap each point along the route, then Done",
+  path: "Start at the device, tap each turn back to the headend, then Done",
+  drop: "Tap each device that rides this pathway. Its cable joins the trunk at the closest point",
   stamp: "Tap where the device goes",
   move: "Tap the device's current spot, then where it's moving",
   pen: "Draw with one finger · two fingers to move",
@@ -80,12 +81,14 @@ function bboxOf(shapes) {
   return [x0, y0, x1, y1];
 }
 
-const MarksLayer = memo(function MarksLayer({ marks, w, h, selectedId }) {
+const MarksLayer = memo(function MarksLayer({ marks, w, h, selectedId, ctx, runs }) {
   const u = w / 1000;
   return (
     <>
+      {/* the selected device's whole cable run, glowing under everything */}
+      {runs.map((r, i) => <polyline key={"run" + i} points={r.pts.map(p => `${(p[0] * w).toFixed(1)},${(p[1] * h).toFixed(1)}`).join(" ")} fill="none" stroke={r.color} strokeOpacity={0.3} strokeWidth={12 * u} strokeLinecap="round" strokeLinejoin="round" />)}
       {marks.map(m => {
-        const shapes = markShapes(m, w, h);
+        const shapes = markShapes(m, w, h, ctx);
         const sel = m.id === selectedId;
         const bb = sel ? bboxOf(shapes) : null;
         return (
@@ -155,6 +158,8 @@ export default function DrawingViewer({ project, sets, startSheetId, myName, can
   const [moveFrom, setMoveFrom] = useState(null);       // normalized pt
   const [live, setLive] = useState(null);               // { type: "pen"|"cloud", pts } in sheet px
   const [selectedId, setSelectedId] = useState(null);
+  const [dropTrunk, setDropTrunk] = useState(null);     // trunk pathway id while adding devices
+  const [draftOrigin, setDraftOrigin] = useState(null); // device stamp the pathway starts at
   const [textAt, setTextAt] = useState(null);
   const [textVal, setTextVal] = useState("");
   const [editVal, setEditVal] = useState("");
@@ -191,6 +196,20 @@ export default function DrawingViewer({ project, sets, startSheetId, myName, can
     return true;
   }), [allMarks, filter, showRejected, isMine]);
   const selected = allMarks.find(m => m.id === selectedId) || null;
+  const dropCtx = useMemo(() => ({ drops: dropCounts(shown) }), [shown]);
+  const trunkOf = m => m && (m.type === "path" ? m : m.type === "drop" ? allMarks.find(x => x.id === m.trunkId)
+    : m.type === "stamp" ? (allMarks.find(x => x.type === "path" && x.originMarkId === m.id) || allMarks.find(x => x.id === allMarks.find(d => d.type === "drop" && d.deviceMarkId === m.id)?.trunkId)) : null);
+  const runs = useMemo(() => {
+    if (!selected) return [];
+    const color = c => (CABLE[c] || CABLE.other).color;
+    if (selected.type === "path") return [selected, ...allMarks.filter(d => d.type === "drop" && d.trunkId === selected.id)].map(m => ({ pts: m.pts, color: color(selected.cable) }));
+    const pts = runPolyline(selected, allMarks);
+    if (!pts || pts.length < 2 || selected.type === "move") return [];
+    const t = selected.type === "drop" ? selected : allMarks.find(d => d.type === "drop" && d.deviceMarkId === selected.id) || allMarks.find(x => x.type === "path" && x.originMarkId === selected.id);
+    return [{ pts, color: color(t?.cable) }];
+  }, [selected, allMarks]);
+  const dropTrunkMark = dropTrunk ? allMarks.find(m => m.id === dropTrunk) : null;
+  const trunkDrops = t => allMarks.filter(d => d.type === "drop" && d.trunkId === t.id);
   useEffect(() => { setEditVal(selected?.text || ""); setConfirmDel(false); }, [selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
   const unsentHere = outbox.filter(x => x.pid === project.id).length;
 
@@ -282,7 +301,13 @@ export default function DrawingViewer({ project, sets, startSheetId, myName, can
   }, [sheet, me, pid]);
 
   const putMark = useCallback(m => { const { _unsent, ...clean } = m; writeDrawing(pid, `marks/${clean.sheetId || sheet.id}/${clean.id}`, clean); }, [pid, sheet]);
-  const deleteMark = useCallback(m => { writeDrawing(pid, `marks/${m.sheetId || sheet.id}/${m.id}`, null); setSelectedId(null); }, [pid, sheet]);
+  const deleteMark = useCallback(m => {
+    const sid = m.sheetId || sheet.id;
+    writeDrawing(pid, `marks/${sid}/${m.id}`, null);
+    // a trunk takes its device drops with it
+    if (m.type === "path") allMarks.filter(d => d.type === "drop" && d.trunkId === m.id).forEach(d => writeDrawing(pid, `marks/${sid}/${d.id}`, null));
+    setSelectedId(null);
+  }, [pid, sheet, allMarks]);
   const review = useCallback((m, status) => putMark({ ...m, status, reviewedBy: me.name, reviewedAt: new Date().toISOString() }), [putMark, me]);
 
   function undo() {
@@ -303,9 +328,44 @@ export default function DrawingViewer({ project, sets, startSheetId, myName, can
 
   function finishPath() {
     if (draftPath.length < 2) { say("Tap at least two points"); return; }
-    saveMark("path", { pts: draftPath.map(roundPt), cable, ...(tag.trim() ? { text: tag.trim() } : {}) });
-    setDraftPath([]);
-    say(`${CABLE[cable].label} pathway saved`);
+    const origin = draftOrigin ? allMarks.find(m => m.id === draftOrigin) : null;
+    const label = tag.trim();     // a name for the run itself (optional); devices keep their own tags
+    const m = saveMark("path", { pts: draftPath.map(roundPt), cable, head: 1, ...(label ? { text: label } : {}), ...(origin ? { originMarkId: origin.id } : {}) });
+    setDraftPath([]); setDraftOrigin(null); setTag("");
+    // straight into adding the other devices that ride this run
+    if (m) { setTool("drop"); setDropTrunk(m.id); }
+    say(`${CABLE[cable].label} pathway saved. Tap other devices on this run, or Done`);
+  }
+
+  /** A device stamp near a sheet-px point, if any (to snap onto). */
+  function stampNear(p) {
+    const tol = 16 / view.current.s + 11 * W / 1000;
+    let best = null, bd = Infinity;
+    allMarks.forEach(m => {
+      if (m.type !== "stamp" || m.status === "rejected") return;
+      const d = Math.hypot(m.pts[0][0] * W - p[0], m.pts[0][1] * H - p[1]);
+      if (d < bd) { bd = d; best = m; }
+    });
+    return bd <= tol ? best : null;
+  }
+
+  function addDrop(p) {
+    const trunk = dropTrunkMark;
+    if (!trunk) { setTool("hand"); setDropTrunk(null); return; }
+    const st = stampNear(p);
+    if (st && allMarks.some(d => d.type === "drop" && d.deviceMarkId === st.id)) { say(`${st.text || "That device"} is already on a run`); return; }
+    if (st && trunk.originMarkId === st.id) { say("That's the device this pathway starts at"); return; }
+    const dev = st ? [st.pts[0][0] * W, st.pts[0][1] * H] : p;
+    const tp = (trunk.pts || []).map(q => [q[0] * W, q[1] * H]);
+    const near = nearestOnPolyline(tp, dev);
+    const label = tag.trim() || st?.text || "";
+    saveMark("drop", {
+      trunkId: trunk.id, cable: trunk.cable, seg: near.seg,
+      pts: [toNorm(dev), toNorm(near.pt)].map(roundPt),
+      ...(label ? { text: label } : {}), ...(st ? { deviceMarkId: st.id } : {}),
+    });
+    if (tag.trim()) setTag(t => nextTag(t));
+    say(`${label || "Device"} added to the ${(CABLE[trunk.cable] || CABLE.other).label} run`);
   }
 
   /* ── pointer handling ───────────────────────────────────── */
@@ -409,10 +469,21 @@ export default function DrawingViewer({ project, sets, startSheetId, myName, can
         const tol = 18 / view.current.s;
         let best = null, bd = Infinity;
         shown.forEach(m => { const d = markDistance(m, W, H, p); if (d < bd) { bd = d; best = m; } });
+        // a drop that ends on a device stamp: open the device (it shows the run)
+        if (best?.type === "drop" && best.deviceMarkId) { const st = shown.find(x => x.id === best.deviceMarkId); if (st && markDistance(st, W, H, p) <= tol) best = st; }
         setSelectedId(best && bd <= tol ? best.id : null);
         break;
       }
-      case "path": setDraftPath(d => [...d, n]); break;
+      case "path": {
+        if (!draftPath.length) {
+          const st = stampNear(p);       // start the run on a device stamp you already placed
+          if (st) { setDraftOrigin(st.id); setDraftPath([[st.pts[0][0], st.pts[0][1]]]); break; }
+          setDraftOrigin(null);
+        }
+        setDraftPath(d => [...d, n]);
+        break;
+      }
+      case "drop": addDrop(p); break;
       case "stamp": {
         saveMark("stamp", { pts: [roundPt(n)], device, action, ...(tag.trim() ? { text: tag.trim() } : {}) });
         if (tag.trim()) setTag(t => nextTag(t));
@@ -458,7 +529,8 @@ export default function DrawingViewer({ project, sets, startSheetId, myName, can
   useEffect(() => {
     const onKey = e => {
       if (/input|textarea|select/i.test(e.target.tagName)) return;
-      if (e.key === "Escape") { if (draftPath.length || moveFrom) { setDraftPath([]); setMoveFrom(null); } else if (selectedId) setSelectedId(null); else onClose(); }
+      if (e.key === "Escape" && tool === "drop") { setTool("hand"); setDropTrunk(null); }
+      else if (e.key === "Escape") { if (draftPath.length || moveFrom) { setDraftPath([]); setMoveFrom(null); } else if (selectedId) setSelectedId(null); else onClose(); }
       else if (e.key === "Enter" && tool === "path") finishPath();
       else if ((e.key === "Delete" || e.key === "Backspace") && selected && canDeleteMark(selected, me, canReview)) deleteMark(selected);
       else if (e.key === "ArrowRight") setIdx(i => Math.min(flat.length - 1, i + 1));
@@ -506,8 +578,9 @@ export default function DrawingViewer({ project, sets, startSheetId, myName, can
   const deviceChips = DEVICES.map(d => <button key={d.id} onClick={() => setDevice(d.id)} style={chip(device === d.id)}><b style={{ fontSize: 11.5 }}>{d.code}</b>{d.label}</button>);
   const colorChips = PEN_COLORS.map(c => <button key={c} onClick={() => setPenColor(c)} aria-label="color" style={{ width: 38, height: 38, borderRadius: 19, border: penColor === c ? "3px solid #fff" : `2px solid ${LINE}`, background: c, cursor: "pointer", flexShrink: 0 }} />);
   let options = null;
-  if (tool === "path") options = <>{CABLE_TYPES.map(c => <button key={c.id} onClick={() => setCable(c.id)} style={chip(cable === c.id, c.color)}><span style={{ width: 16, height: 4, borderRadius: 2, background: c.color }} />{c.label}</button>)}{tagInput("Label (opt.)")}</>;
+  if (tool === "path") options = <>{CABLE_TYPES.map(c => <button key={c.id} onClick={() => setCable(c.id)} style={chip(cable === c.id, c.color)}><span style={{ width: 16, height: 4, borderRadius: 2, background: c.color }} />{c.label}</button>)}{tagInput("Run name (opt.)")}</>;
   if (tool === "stamp") options = <>{ACTIONS.map(a => <button key={a.id} onClick={() => setAction(a.id)} style={chip(action === a.id, a.color)}>{a.label}</button>)}<span style={{ width: 1, background: LINE, alignSelf: "stretch", flexShrink: 0 }} />{tagInput("Tag e.g. CAM-12")}{deviceChips}</>;
+  if (tool === "drop") options = <>{tagInput("Tag e.g. CAM-13")}<span style={{ fontSize: 12, color: FAINT, whiteSpace: "nowrap" }}>Tap a device stamp to use its tag</span></>;
   if (tool === "move") options = <>{tagInput("Tag e.g. CAM-12")}{deviceChips}</>;
   if (tool === "pen" || tool === "cloud" || tool === "text") options = <>{colorChips}</>;
 
@@ -538,7 +611,7 @@ export default function DrawingViewer({ project, sets, startSheetId, myName, can
           <div ref={contentRef} style={{ position: "absolute", left: 0, top: 0, width: W, height: H, transformOrigin: "0 0", willChange: "transform", background: "#fff", boxShadow: "0 4px 30px rgba(0,0,0,0.5)" }}>
             <img src={imgSrc} alt="" draggable={false} style={{ position: "absolute", inset: 0, width: W, height: H, pointerEvents: "none" }} />
             <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ position: "absolute", inset: 0, overflow: "visible", pointerEvents: "none" }}>
-              <MarksLayer marks={shown} w={W} h={H} selectedId={selectedId} />
+              <MarksLayer marks={shown} w={W} h={H} selectedId={selectedId} ctx={dropCtx} runs={runs} />
               {draftShapes.map((s, i) => <Prim key={i} s={s} i={i} />)}
             </svg>
           </div>
@@ -554,6 +627,13 @@ export default function DrawingViewer({ project, sets, startSheetId, myName, can
           <div style={{ position: "absolute", left: 10, right: 62, top: 10, pointerEvents: "none" }}>
             <span style={{ display: "inline-block", background: "rgba(15,30,60,0.88)", color: FAINT, fontSize: 12, fontWeight: 600, padding: "6px 10px", borderRadius: 10, border: `1px solid ${LINE}` }}>{TOOL_HINT[tool]}</span>
           </div>
+          {tool === "drop" && dropTrunkMark && (
+            <div onPointerDown={e => e.stopPropagation()} style={{ position: "absolute", left: "50%", bottom: 12, transform: "translateX(-50%)", display: "flex", alignItems: "center", gap: 10, background: "rgba(15,30,60,0.94)", padding: "8px 8px 8px 14px", borderRadius: 14, border: `1px solid ${LINE}`, maxWidth: "calc(100% - 24px)" }}>
+              <span style={{ width: 16, height: 4, borderRadius: 2, background: (CABLE[dropTrunkMark.cable] || CABLE.other).color, flexShrink: 0 }} />
+              <span style={{ fontSize: 13, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{(CABLE[dropTrunkMark.cable] || CABLE.other).label} run · {trunkDrops(dropTrunkMark).length + 1} cable{trunkDrops(dropTrunkMark).length ? "s" : ""}</span>
+              <button onClick={() => { setTool("hand"); setDropTrunk(null); setSelectedId(dropTrunkMark.id); }} style={btn(GREEN)}><Check size={17} />Done</button>
+            </div>
+          )}
           {(draftPath.length > 0 || moveFrom) && (
             <div onPointerDown={e => e.stopPropagation()} style={{ position: "absolute", left: "50%", bottom: 12, transform: "translateX(-50%)", display: "flex", gap: 8, background: "rgba(15,30,60,0.94)", padding: 8, borderRadius: 14, border: `1px solid ${LINE}` }}>
               <button onClick={() => { setDraftPath([]); setMoveFrom(null); }} style={btn("transparent", INK, LINE)}><X size={17} />Cancel</button>
@@ -611,8 +691,8 @@ export default function DrawingViewer({ project, sets, startSheetId, myName, can
       {/* toolbar */}
       <div style={{ background: NAVY, borderTop: `1px solid ${LINE}`, display: "flex", alignItems: "stretch", justifyContent: "center", gap: 2, padding: "4px 4px max(6px, env(safe-area-inset-bottom))", flexShrink: 0 }}>
         {TOOLS.map(t => (
-          <button key={t.id} onClick={() => { setTool(t.id); setDraftPath([]); setMoveFrom(null); if (t.id !== "hand") setSelectedId(null); }}
-            style={{ flex: "1 1 0", minWidth: 0, maxWidth: 96, minHeight: 56, padding: 0, border: "none", borderRadius: 12, background: tool === t.id ? GREEN + "2E" : "transparent", color: tool === t.id ? "#B5E3AC" : FAINT, cursor: "pointer", fontFamily: "inherit", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3, fontSize: 10.5, fontWeight: 800, letterSpacing: "-0.01em" }}>
+          <button key={t.id} onClick={() => { setTool(t.id); setDropTrunk(null); setDraftPath([]); setDraftOrigin(null); setMoveFrom(null); if (t.id !== "hand") setSelectedId(null); }}
+            style={{ flex: "1 1 0", minWidth: 0, maxWidth: 96, minHeight: 56, padding: 0, border: "none", borderRadius: 12, background: tool === t.id || (tool === "drop" && t.id === "path") ? GREEN + "2E" : "transparent", color: tool === t.id || (tool === "drop" && t.id === "path") ? "#B5E3AC" : FAINT, cursor: "pointer", fontFamily: "inherit", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3, fontSize: 10.5, fontWeight: 800, letterSpacing: "-0.01em" }}>
             <t.icon size={20} />{t.label}
           </button>
         ))}
@@ -633,6 +713,10 @@ export default function DrawingViewer({ project, sets, startSheetId, myName, can
           </div>
           {selected._unsent && <div style={{ fontSize: 12, color: "#F59E0B", fontWeight: 700, marginBottom: 8 }}>Saved on this device — sends when you're back online.</div>}
           {selected.reviewedBy && <div style={{ fontSize: 12, color: FAINT, marginBottom: 8 }}>{STATUS[selected.status]?.label} by {selected.reviewedBy} · {fmtWhen(selected.reviewedAt)}</div>}
+          <RunInfo selected={selected} allMarks={allMarks} trunk={trunkOf(selected)} drops={t => trunkDrops(t)}
+            onPick={id => { setSelectedId(id); const m = allMarks.find(x => x.id === id); if (m) centerOn(m); }}
+            onAdd={t => { setSelectedId(null); setTool("drop"); setDropTrunk(t.id); setDraftPath([]); setMoveFrom(null); }}
+            onFlip={canEditSel && selected.type === "path" ? () => { putMark({ ...selected, head: selected.head === 0 ? 1 : 0 }); say("Headend end flipped"); } : null} />
           {selected.photoUrl && <a href={selected.photoUrl} target="_blank" rel="noreferrer"><img src={selected.photoUrl} alt="" style={{ width: "100%", maxHeight: 260, objectFit: "cover", borderRadius: 12, marginBottom: 10, border: `1px solid ${LINE}` }} /></a>}
           {canEditSel ? (
             <>
@@ -647,7 +731,7 @@ export default function DrawingViewer({ project, sets, startSheetId, myName, can
             {canReview && (selected.status || "pending") !== "rejected" && <button onClick={() => review(selected, "rejected")} style={{ ...btn("transparent", "#FCA5A5", "#7F1D1D"), flex: 1 }}><XCircle size={17} />Reject</button>}
             {canDeleteMark(selected, me, canReview) && (!confirmDel
               ? <button onClick={() => setConfirmDel(true)} style={{ ...btn("transparent", "#FCA5A5", "#7F1D1D"), flex: 1 }}><Trash2 size={17} />Delete</button>
-              : <button onClick={() => deleteMark(selected)} style={{ ...btn("#DC2626"), flex: 1 }}><Trash2 size={17} />Tap again to delete</button>)}
+              : <button onClick={() => deleteMark(selected)} style={{ ...btn("#DC2626"), flex: 1 }}><Trash2 size={17} />{selected.type === "path" && trunkDrops(selected).length ? `Delete run + ${trunkDrops(selected).length} drop${trunkDrops(selected).length === 1 ? "" : "s"}` : "Tap again to delete"}</button>)}
             <button onClick={() => setSelectedId(null)} style={{ ...btn("transparent", INK, LINE), flex: 1 }}>Close</button>
           </div>
         </Sheet>
@@ -734,7 +818,7 @@ function OfflineButton({ sets }) {
 }
 
 export function markColor(m) {
-  if (m.type === "path") return (CABLE[m.cable] || CABLE.other).color;
+  if (m.type === "path" || m.type === "drop") return (CABLE[m.cable] || CABLE.other).color;
   if (m.type === "stamp") return (ACTION[m.action] || ACTION.add).color;
   if (m.type === "move") return RELOCATE_COLOR;
   if (m.type === "photo") return GREEN;
@@ -743,10 +827,49 @@ export function markColor(m) {
 
 export function markSummary(m) {
   if (m.type === "path") return `${(CABLE[m.cable] || CABLE.other).label} pathway${m.text ? ` · ${m.text}` : ""}`;
+  if (m.type === "drop") return `${(CABLE[m.cable] || CABLE.other).label} drop${m.text ? ` · ${m.text}` : ""}`;
   if (m.type === "stamp") return `${(ACTION[m.action] || ACTION.add).label} ${(DEVICE[m.device] || { label: "device" }).label.toLowerCase()}${m.text ? ` · ${m.text}` : ""}`;
   if (m.type === "move") return `Relocate ${(DEVICE[m.device] || { label: "device" }).label.toLowerCase()}${m.text ? ` · ${m.text}` : ""}`;
   if (m.type === "text") return `Note: ${String(m.text || "").split("\n")[0]}`;
   if (m.type === "photo") return `Photo${m.text ? ` · ${m.text}` : ""}`;
   if (m.type === "cloud") return `Cloud${m.text ? ` · ${m.text}` : ""}`;
   return MARK_LABEL[m.type] || "Redline";
+}
+
+/** Detail-sheet block: how a device's cable gets home, or what a trunk carries. */
+function RunInfo({ selected, allMarks, trunk, drops, onPick, onAdd, onFlip }) {
+  if (!trunk) return null;
+  const ct = CABLE[trunk.cable] || CABLE.other;
+  const ds = drops(trunk);
+  const origin = trunk.originMarkId ? allMarks.find(m => m.id === trunk.originMarkId) : null;
+  const tagOf = d => d.text || (d.deviceMarkId && allMarks.find(m => m.id === d.deviceMarkId)?.text) || "Untagged device";
+  const devices = [{ id: origin?.id || trunk.id, tag: origin?.text || "Run start" }, ...ds.map(d => ({ id: d.deviceMarkId || d.id, tag: tagOf(d) }))];
+  const box = { background: "#0B1A33", border: `1px solid ${LINE}`, borderRadius: 12, padding: "10px 12px", marginBottom: 10 };
+  const chipS = { minHeight: 32, padding: "0 10px", borderRadius: 16, border: `1px solid ${ct.color}80`, background: ct.color + "22", color: "#fff", fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" };
+  if (selected.type === "path") {
+    return (
+      <div style={box}>
+        <div style={{ fontSize: 13, fontWeight: 800, marginBottom: 8, display: "flex", alignItems: "center", gap: 8 }}>
+          <span style={{ width: 18, height: 4, borderRadius: 2, background: ct.color }} />Carries {devices.length} {ct.label} cable{devices.length === 1 ? "" : "s"} to the headend
+        </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
+          {devices.map((d, i) => <button key={d.id + i} onClick={() => i > 0 && onPick(d.id)} style={{ ...chipS, cursor: i > 0 ? "pointer" : "default" }}>{d.tag}</button>)}
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button onClick={() => onAdd(trunk)} style={{ ...btn(GREEN), minHeight: 40, fontSize: 13.5, flex: 2 }}><PlusCircle size={16} />Add devices to this run</button>
+          {onFlip && <button onClick={onFlip} title="Which end is the headend (square end)" style={{ ...btn("transparent", INK, LINE), minHeight: 40, fontSize: 13, flex: 1 }}>Flip headend end</button>}
+        </div>
+      </div>
+    );
+  }
+  // a drop, or a device stamp that's on a run
+  return (
+    <div style={box}>
+      <div style={{ fontSize: 13, fontWeight: 800, display: "flex", alignItems: "center", gap: 8 }}>
+        <span style={{ width: 18, height: 4, borderRadius: 2, background: ct.color }} />{ct.label} back to the headend
+      </div>
+      <div style={{ fontSize: 12, color: FAINT, margin: "4px 0 8px" }}>Rides the {ct.label} pathway{trunk.text ? ` "${trunk.text}"` : ""} with {devices.length - 1} other cable{devices.length - 1 === 1 ? "" : "s"}. The highlighted route is this device's run.</div>
+      <button onClick={() => onPick(trunk.id)} style={{ ...btn("transparent", INK, LINE), minHeight: 38, fontSize: 13, width: "100%" }}>Show the whole pathway</button>
+    </div>
+  );
 }
